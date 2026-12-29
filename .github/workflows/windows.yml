@@ -2,6 +2,10 @@ name: Windows EXE
 on:
   push:
     branches: [main]
+    paths:
+      - 'src/JavaTest.cs'
+      - 'src/BridgeProbe.java'
+      - '.github/workflows/windows.yml'
   workflow_dispatch:
 permissions:
   contents: write
@@ -28,7 +32,7 @@ jobs:
           $exe = Get-Item dist\OtomasyonJavaTest.exe
           $test = Start-Process -FilePath $exe.FullName -ArgumentList '--self-test' -PassThru -Wait
           if ($test.ExitCode -ne 0) { throw "Self-test failed: $($test.ExitCode)" }
-          Copy-Item README.md dist\KULLANIM.txt
+          Copy-Item README-java-test.md dist\KULLANIM.txt
           Compress-Archive -Path dist\* -DestinationPath OtomasyonJavaTest.zip
       - uses: actions/upload-artifact@v4
         with:
