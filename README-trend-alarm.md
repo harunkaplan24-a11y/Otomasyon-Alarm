@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.5)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.6)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -47,3 +47,11 @@ Eşleştirme merkezi listedeki Module label ve Description metinlerine bağlıd�
 ## 0.5.5 — Ortak ses oynatma
 
 Ses seçme penceresi WAV ve MP3 seçer (Windows Media klasöründen başlanır). Dosya yerel klasöre kopyalanır ve WinMM PlaySound (SND_NODEFAULT) veya Windows MCI ile gerçekten açılıp oynatılmaya başlanır; başarılı olursa seçim kaydedilir. Sesi dene aynı yol üzerinden çalışır. Hata durumunda deneme eski/varsayılan sesi çalmaz, nedenini bildirir. Gerçek alarm sırasında dosya hatası olursa uyarının tamamen sessiz kalmaması için Windows sesi kullanılır ve bunun nedeni ayrı ses durum satırında gösterilir. Ekipman/izleme kesintisi uyarıları aynı seçili sesi kullanır. İşletim sisteminin kendi sesini ekleyebilen tepsi balonu yerine uygulamanın özel uyarı penceresi gösterilir. Tepsi simgesi ve görev çubuğu korunur. Trend'in kendi sesleri ve Windows'un diğer bildirimleri değiştirilmez. MCI MP3 desteği Windows'un mevcut codec desteğine bağlıdır; saha bilgisayarında duyulabilirliğin doğrulanması gerekir. Ekipman filtreleri ve izleme mantığı değişmedi.
+
+## 0.5.6 — Trend'i koruyan düşük yük ve sabit profil
+
+Önem filtreleri menüsü kaldırıldı. Klima santrali arıza/donma/alarm, elektrikli ısıtıcı alarm/timeout/arıza, egzoz fanlarının alarmı ve ana tesis ekipmanlarının alarm/arıza/konfigüre edilmiş limit olayları sabittir. Filtre kirliliği ve IGK pompa hariç tutulur. Bazı kısa arıza/alarm etiketleri ve yalnızca cihaz kodu ile bildirilen yapılandırılmış dijital alarmlar tanınır; normal start/stop, geri besleme ve durum isimleri alarma dönüştürülmez. Alarmlar ilk bağlantıda hafızaya alınır ve aynı gün tekrarı sessiz kalır.
+
+Trend arayüzünü korumak için önceki beş saniyelik çift tam liste okuması ve anında tekrar denemeler kaldırıldı. Her başarılı okuma sonrası 45 saniye beklenir; bir tam okuma ve baş/orta/son satır doğrulaması yapılır. Başarısız okumada 90 saniye beklenir, üç ardışık başarısızlıkta izleme durur. Okuyucu beş saniyelik işlem bütçesi aşılırsa veya bloklanırsa izleme koruma nedeniyle durur. Bu bir performans garantisi değildir; Trend yavaşlarsa yardımcı program derhal kapatılmalı ve birincil sistemle çalışılmalıdır. 45 saniyelik gecikme ve 100 olay sınırı nedeniyle kayıtlar kaçabilir; yetkili BT/saha testi gerekir. Tek okuma ve örnek satır doğrulaması tam çift okuma ile aynı tutarlılık güvencesini vermez.
+
+Üç dahili PCM uyarı sesi ve WAV/MP3 dosya seçimi, mevcut seçimi görünür kılar. Standart PCM WAV önce doğrudan waveOut ses oturumu ile, ardından desteklenen WinMM/MCI yöntemi ile denenir. MP3 Windows codec desteğine bağlıdır. Alarmı dene düğmesi gerçek olay oluşturmadan üstte bir test bildirimi ve seçilen sesi başlatır. Gerçek alarm penceresi kapatılana kadar kalır ve yeni uyarıları biriktirir; kapatma Trend alarmını onaylamaz. Eşleşen/yeni önemli/bildirilen sayaçları izleme durumunu açık eder. Derleme/kurallar/PCM yapı testi gerçek saha sesini veya Trend performansını doğrulamaz.

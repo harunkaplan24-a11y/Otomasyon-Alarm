@@ -122,14 +122,14 @@ internal static class Rules {
         return "Alarm";
     }
     public static void EnsureFilters(Memory mem){
-        if(mem.FilterVersion>=2)return;
+        if(mem.FilterVersion>=3)return;
         // New focused profile. Keep every previously saved record and incident intact.
         mem.IncludeValues=false;mem.IncludeCommunication=false;mem.IncludeOther=false;
-        mem.ReviewSound=false;mem.FilterVersion=2;
+        mem.ReviewSound=false;mem.FilterVersion=3;
     }
     static bool Has(string text,string pattern){return Regex.IsMatch(text,pattern,RegexOptions.CultureInvariant);}
     static bool IsAhu(string m){
-        return Has(m,@"\b(KS\s*[-_ ]\s*[A-Z0-9]|AHU\b|KLIMA SANTRAL\w*)");
+        return Has(m,@"\b(KS\b|KS\s*[-_ ]\s*[A-Z0-9]|KSMH\d|AHU\b|KLIMA SANTRAL\w*)");
     }
     static bool IsHeater(string m){
         return Has(m,@"\b(EH(?=\b|[-_])|ELK\.?\s*ISITICI\w*|ELEKTRIK(LI)?\s*ISITICI\w*|ISITICI\w*|HEATER\w*|ELEKTRIKLI ISITMA|ELECTRIC(AL)? HEATING)\b");
@@ -141,7 +141,7 @@ internal static class Rules {
         return Has(m,@"\b(KAZAN\w*|KZ\s*[-_]\s*TM\b|CHILLER\w*|CH\s*[-_]\s*TM\b|ABS\s*[-_ ]?\s*CH\b|JET\s*SOGUTMA|SOGUTMA\s*KULE\w*|KULE\s*[-_ ]\s*\d|GEN\s*[-_ ]\s*\d|TRIJEN\w*|TRIGEN\w*|JENERATOR\w*|GENERATOR\w*|HEX\b|AKT\b|ACT\s*[-_]\s*TM\b|BJ\s*[-_]\s*TM\b|BUHAR\s*JEN\w*|KULLANIM\s*SUYU|HAM\s*SU\b|SU\s*DEPO\w*|YANGIN\s*(SU\w*|HAT\w*|BASINC\w*)|GIDIS\s*KOL{1,2}EKTOR\w*|DONUS\s*KOL{1,2}EKTOR\w*)");
     }
     static bool ExplicitFault(string t){
-        return Has(t,@"\b(ARIZA\w*|FAULT\w*|FAILURE\w*|TRIP\w*|ALARM\w*|DONMA\w*|FROST\w*|FREEZE\w*|FREEZING|ANTIFROST|FREEZESTAT|TIME\s*[- ]?\s*OUT|ZAMAN ASIMI|YANGIN|DUMAN|FIRE|SMOKE|EMERGENCY|ACIL DURUM)\b");
+        return Has(t,@"\b(ARIZA\w*|ARZ\b|FAULT\w*|FAILURE\w*|TRIP\w*|ALARM\w*|ALM\b|DONMA\w*|FROST\w*|FREEZE\w*|FREEZING|ANTIFROST|FREEZESTAT|TIME\s*[- ]?\s*OUT|T\.?\s*OUT\b|ZAMAN ASIMI|YANGIN|DUMAN|FIRE|SMOKE|EMERGENCY|ACIL DURUM)\b");
     }
     static bool NormalSignal(string t){
         return Has(t,@"\b(START\s*[-/]?\s*STOP|START|STOP|CALISMA\w*|CALISIYOR|DURUYOR|DEVREDE|DURUM\w*|KOMUT\w*|FEEDBACK|FBACK|SET|KAYIT\w*|NORMAL|ARIZA YOK|ALARM YOK|FAULT FREE|NO ALARM|NO FAULT)\b");
@@ -162,13 +162,16 @@ internal static class Rules {
         bool namedFault=onOrClear&&ExplicitFault(t)&&!Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
         bool describedFault=ExplicitFault(d)&&!NormalSignal(d)&&!Has(d,@"\b(RESET|RESOLVED|RESTORED|ACKNOWLEDGED|CLEARED)\b");
         bool fault=namedFault||describedFault;
-        if(heater)return fault?"Elektrikli ısıtıcı":"";
-        if(ahu&&!exhaust)return fault?"Klima santrali":"";
-        if(exhaust)return fault?"Egzoz fanı":"";
+        // Some devices identify configured digital alarms only by equipment ID.
+        // Ignore normal start/stop/command/feedback states.
+        bool digital=onOrClear&&Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")&&!NormalSignal(m);
+        bool bareAhu=digital&&Has(m,@"^KS\s*[-_]\s*[A-Z0-9]+(?:\s*[-_]\s*[A-Z0-9]+)*$");
+        if(heater)return fault||digital?"Elektrikli ısıtıcı":"";
+        if(ahu&&!exhaust)return fault||bareAhu?"Klima santrali":"";
+        if(exhaust)return fault||digital?"Egzoz fanı":"";
         if(plant){
-            // Configured analog limit events on the main plant are important. No numeric level is inferred.
             bool limit=onOrClear&&Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
-            if(fault||limit)return "Ana tesis";
+            if(fault||limit||digital)return "Ana tesis";
         }
         return "";
     }
@@ -177,12 +180,8 @@ internal static class Rules {
         string m=Plain(module),d=Plain(description);
         if(Excluded(m,d))return false;
         if(FocusGroup(module,description)!="")return true;
-        switch(cat){
-            case "Yüksek değer":case "Düşük değer":return mem.IncludeValues;
-            case "Haberleşme":return mem.IncludeCommunication;
-            case "İncelenecek olay":return mem.ReviewSound;
-            default:return mem.IncludeOther;
-        }
+        // Fixed requested equipment profile: broad filters no longer control alerts.
+        return false;
     }
     public static bool Visible(Memory mem,Entry e,bool all){
         return all||(Important(mem,e.Category,e.Module,e.Description)&&e.Result!="Devam ediyor — sessiz");
@@ -247,7 +246,7 @@ internal static class Rules {
                         if(TimeOf(row.Time,out t)&&Day(t)==today)incident.LastAudibleDay=today;
                         entry.Result="Başlangıç — sessiz";
                     }else if(wasActive)entry.Result="Devam ediyor — sessiz";
-                    else if(!Important(mem,cat,row.Module,row.Description))entry.Result="Önem filtresi — sessiz";
+                    else if(!Important(mem,cat,row.Module,row.Description))entry.Result="Belirlenen kapsam dışı — sessiz";
                     else if(mem.DailyQuiet&&incident.LastAudibleDay==today)entry.Result="Bugün bildirildi — sessiz";
                     else{
                         incident.LastAudibleDay=today;entry.Result=result.Gap?"Uyarı (izleme boşluğu)":"Yeni alarm";
