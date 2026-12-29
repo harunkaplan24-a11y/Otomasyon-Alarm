@@ -45,7 +45,12 @@ internal static class NativeReader {
         },IntPtr.Zero);return list;
     }
     static IntPtr Query(IntPtr h,uint msg){
-        IntPtr result;if(SendMessageTimeout(h,msg,IntPtr.Zero,IntPtr.Zero,2,1000,out result)==IntPtr.Zero)throw new InvalidOperationException("Doğrulanacak listeye Windows erişim hatası: "+Marshal.GetLastWin32Error()+". Okuyucu yönetici: "+(Elevated()?"evet":"hayır")+".");
+        IntPtr result;
+        if(SendMessageTimeout(h,msg,IntPtr.Zero,IntPtr.Zero,2,1000,out result)==IntPtr.Zero){
+            int error=Marshal.GetLastWin32Error();
+            if(error==1460||error==0)throw new InvalidOperationException("Trend yavaş yanıt veriyor veya liste yanıt vermedi (Windows "+error+"); koruma amacıyla izleme durdurulmalı.");
+            throw new InvalidOperationException("Doğrulanacak listeye Windows erişim hatası: "+error+". Okuyucu yönetici: "+(Elevated()?"evet":"hayır")+".");
+        }
         return result;
     }
     static bool ParentIsIncoming(IntPtr h,IntPtr root){
@@ -115,8 +120,9 @@ internal static class NativeReader {
         if(hr<0||a==null)throw new InvalidOperationException("MSAA erişim hatası: 0x"+hr.ToString("X8")+". BT onaylı eşdeğer yetki gerekebilir.");
         return a;
     }
+    internal const int ReadBudgetSeconds=10, WorkerTimeoutSeconds=13, PollSeconds=45, RetrySeconds=90;
     static void Budget(Stopwatch watch){
-        if(watch.Elapsed.TotalSeconds>=5)throw new InvalidOperationException("Trend yavaş yanıt veriyor; koruma amacıyla izleme durdurulmalı.");
+        if(watch.Elapsed.TotalSeconds>=ReadBudgetSeconds)throw new InvalidOperationException("Trend yavaş yanıt veriyor; koruma amacıyla izleme durdurulmalı.");
     }
     static EventRow Row(IAccessible a,object item){
         IAccessible own=item as IAccessible;
@@ -128,58 +134,82 @@ internal static class NativeReader {
         EventRow row;if(!Rules.Parse(time,desc,out row))throw new InvalidOperationException("Bir alarm satırında tarih veya sütun biçimi uyuşmadı; eksik veri işlenmedi.");
         return row;
     }
-    static List<EventRow> Once(IntPtr h,int count,Stopwatch watch){
-        var result=new List<EventRow>();var positions=new List<int>();
-        var a=Accessible(h);Budget(watch);
-        if(Convert.ToInt32(a.get_accRole(0),CultureInfo.InvariantCulture)!=33)throw new InvalidOperationException("Kaynak artık erişilebilir liste değil.");
-        int children=a.accChildCount;if(children<count||children>count+4)throw new InvalidOperationException("Liste satır sayısı değişti.");
-        if(children==0&&count==0)return result;
-        var values=new object[children];int found;
-        int hr=AccessibleChildren(a,0,children,values,out found);Budget(watch);
-        if(hr<0||found!=children)throw new InvalidOperationException("MSAA satırlarının tamamı alınamadı.");
-        for(int i=0;i<found;i++){
-            Budget(watch);var row=Row(a,values[i]);if(row==null)continue;
-            result.Add(row);positions.Add(i);
+    static object[] AllChildren(IAccessible a,int count,Stopwatch watch){
+        if(count==0)return new object[0];
+        var values=new object[count];int found;
+        int hr=AccessibleChildren(a,0,count,values,out found);Budget(watch);
+        if(hr<0||found!=count)throw new InvalidOperationException("MSAA satırlarının tamamı alınamadı (HRESULT 0x"+hr.ToString("X8")+", "+found+"/"+count+").");
+        return values;
+    }
+    // Production and self-test share this exact traversal. A single full row scan;
+    // a second enumeration from zero verifies only head/tail, not all row contents.
+    // The previous partial AccessibleChildren(start>0,count=1) path is not used.
+    internal static List<EventRow> ReadRows(int count,int children,Func<object[]> enumerate,Func<object,EventRow> read,Func<int> childCount,Action guard,Action<string> stage){
+        var result=new List<EventRow>();int first=-1,last=-1;
+        if(children<count||children>count+4)throw new InvalidOperationException("Liste satır sayısı değişti ("+children+"/"+count+").");
+        stage("MSAA tam liste");
+        var values=enumerate();
+        if(values.Length!=children)throw new InvalidOperationException("MSAA liste uzunluğu değişti.");
+        for(int i=0;i<values.Length;i++){
+            guard();stage("MSAA satır "+(i+1)+"/"+children);
+            var row=read(values[i]);if(row==null)continue;
+            if(first<0)first=i;last=i;result.Add(row);
         }
         if(result.Count!=count)throw new InvalidOperationException("Beklenen "+count+" satırın "+result.Count+" tanesi okundu; eksik veri işlenmedi.");
-        // One full read, then fresh head/middle/tail anchors instead of another complete COM scan.
-        if(a.accChildCount!=children)throw new InvalidOperationException("Okuma sırasında liste değişti.");
-        if(count>0)foreach(var i in new[]{0,count/2,count-1}.Distinct()){
-            Budget(watch);
-            var one=new object[1];int got;
-            if(AccessibleChildren(a,positions[i],1,one,out got)<0||got!=1)throw new InvalidOperationException("Liste doğrulaması başarısız.");
-            var row=Row(a,one[0]);
-            if(row==null||row.Id!=result[i].Id||row.Priority!=result[i].Priority)throw new InvalidOperationException("Okuma sırasında yeni alarm geldi; sonraki turda tekrar okunacak.");
+        stage("Liste tutarlılığı");guard();
+        if(childCount()!=children)throw new InvalidOperationException("Okuma sırasında liste değişti.");
+        if(count>0){
+            // Some MSAA providers do not reliably support partial, nonzero-offset enumeration.
+            // Repeat the previously working zero-offset enumeration, but fetch only two row texts.
+            var fresh=enumerate();
+            if(fresh.Length!=children)throw new InvalidOperationException("Liste doğrulama uzunluğu değişti.");
+            foreach(int i in count==1?new[]{first}:new[]{first,last}){
+                guard();var row=read(fresh[i]);var expected=i==first?result[0]:result[result.Count-1];
+                if(row==null||row.Id!=expected.Id||row.Priority!=expected.Priority)
+                    throw new InvalidOperationException("Okuma sırasında liste değişti; sonraki turda tekrar okunacak.");
+            }
         }
-        Budget(watch);
-        return result;
+        guard();return result;
+    }
+    static List<EventRow> Once(IntPtr h,int count,Stopwatch watch,Action<string> stage){
+        stage("MSAA bağlantısı");
+        var a=Accessible(h);Budget(watch);
+        if(Convert.ToInt32(a.get_accRole(0),CultureInfo.InvariantCulture)!=33)throw new InvalidOperationException("Kaynak artık erişilebilir liste değil.");
+        int children=a.accChildCount;Budget(watch);
+        return ReadRows(count,children,()=>AllChildren(a,children,watch),item=>Row(a,item),()=>a.accChildCount,()=>Budget(watch),stage);
     }
     internal static Snapshot Read(IntPtr root,IntPtr cached,IntPtr cachedParent,IntPtr cachedHeader,uint process){
-        var s=new Snapshot();
+        var s=new Snapshot();var watch=Stopwatch.StartNew();
+        Action<string> stage=value=>s.ReadStage=value;
         try{
-            var watch=Stopwatch.StartNew();
+            stage("Kaynak pencere");
             if(process==0)throw new InvalidOperationException("Trend kaynak süreci bulunamadı.");
             bool wasBound=cached!=IntPtr.Zero;
             bool same=SameControl(cached,cachedParent,cachedHeader,process);
             if(wasBound&&!same&&!Windows().Any(x=>Pid(x)==process))
                 throw new InvalidOperationException("Önceden doğrulanan liste artık mevcut değil. Trend sayfa değişiminde listeyi kaldırmış olabilir; arka plan izleme kesildi.");
             if(root!=IntPtr.Zero&&IsWindow(root)&&IsHungAppWindow(root))throw new InvalidOperationException("Trend yavaş yanıt veriyor; koruma amacıyla izleme durdurulmalı.");
+            stage(same?"Önceki liste":"İlk liste bağlantısı");
             var h=same?cached:FindList(root,process);
             Budget(watch);
+            stage("Liste başlığı");
             var parent=GetParent(h);
             var header=Query(h,0x101f);
             if(!SameControl(h,parent,header,process)||(same&&header!=cachedHeader)||Query(header,0x1200).ToInt64()!=7)
                 throw new InvalidOperationException("Alarm listesi kimliği artık doğrulanamıyor.");
+            stage("Satır sayısı");
             int count=checked((int)Query(h,0x1004).ToInt64());
             if(count<0||count>100)throw new InvalidOperationException("Beklenmeyen Incoming Alarms satır sayısı: "+count);
-            var rows=Once(h,count,watch);
+            var rows=Once(h,count,watch,stage);
+            stage("Son kaynak doğrulaması");
             if(Query(h,0x1004).ToInt64()!=count||!SameControl(h,parent,header,process))
                 throw new InvalidOperationException("Okuma sırasında kaynak liste değişti.");
             Budget(watch);
             s.Rows=rows;s.NativeCount=count;s.HiddenSource=!IsWindowVisible(h);s.ReadAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             s.ListHandle=h.ToInt64();s.ParentHandle=parent.ToInt64();s.HeaderHandle=header.ToInt64();s.SourcePid=process;
-            return s;
+            stage("Tamamlandı");return s;
         }catch(Exception ex){s.Error=ex.Message;s.Rows.Clear();return s;}
+        finally{s.ReadMilliseconds=watch.ElapsedMilliseconds;}
     }
 }
 }

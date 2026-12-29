@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.6.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.7.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -26,14 +26,15 @@ sealed class MainForm:Form {
     readonly Label summary=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label note=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,Text="Pilot • Önce gerçek Incoming Alarms listesine bağlanır; aynı liste gizlenirse okumayı sürdürür • %92 depo takibi ayrı."};
     readonly ToolTip soundTip=new ToolTip();
+    readonly ToolTip healthTip=new ToolTip();
     readonly Label audioStatus=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,ForeColor=Color.DimGray,Text="Ses: Windows varsayılanı"};
     readonly DataGridView log=Grid(),active=Grid();
     readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Otomasyon Alarm - Trend 963",Visible=true};
     readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=350};
-    Process worker;string reportPath;DateTime workerStart,next=DateTime.MaxValue,lastGood=DateTime.MinValue,lastChanged=DateTime.MinValue;
+    Process worker;string reportPath;Stopwatch workerClock;DateTime next=DateTime.MaxValue,lastGood=DateTime.MinValue,lastChanged=DateTime.MinValue;
     IntPtr target=IntPtr.Zero,cachedList=IntPtr.Zero,cachedParent=IntPtr.Zero,cachedHeader=IntPtr.Zero;uint sourcePid;bool monitoring,initializing,exit,hadFailure,staleSound;int fails;
     readonly EventWaitHandle activateEvent;
-    long scans,successfulReads,matchedRows,newImportant,alertCount;
+    long scans,successfulReads,matchedRows,newImportant,alertCount,readMs;
     DateTime lastNotice=DateTime.MinValue;
     bool lastSourceHidden,hiddenFresh;
     DateTime hiddenSince=DateTime.MinValue;
@@ -49,7 +50,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.6)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.7)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -74,7 +75,7 @@ sealed class MainForm:Form {
     void ShowPanel(){ShowInTaskbar=true;if(!Visible)Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;BringToFront();Activate();}
     void OnClose(object sender,FormClosingEventArgs e){
         if(!exit&&e.CloseReason==CloseReason.UserClosing&&monitoring){e.Cancel=true;WindowState=FormWindowState.Minimized;return;}
-        monitoring=false;tick.Stop();ClearWorker();tray.Visible=false;tray.Dispose();if(popup!=null&&!popup.IsDisposed)popup.Close();if(testPopup!=null&&!testPopup.IsDisposed)testPopup.Close();audio.Dispose();soundTip.Dispose();
+        monitoring=false;tick.Stop();ClearWorker();tray.Visible=false;tray.Dispose();if(popup!=null&&!popup.IsDisposed)popup.Close();if(testPopup!=null&&!testPopup.IsDisposed)testPopup.Close();audio.Dispose();soundTip.Dispose();healthTip.Dispose();
     }
     void LoadMemory(){
         try{mem=Storage.Load(stateFile);initializing=true;daily.Checked=mem.DailyQuiet;initializing=false;RefreshSounds();UpdateNote();Render();}
@@ -156,7 +157,7 @@ sealed class MainForm:Form {
         var c=window.SelectedItem as WindowChoice;if(c==null){MessageBox.Show("Trend 963 penceresini seçin.");return;}
         if(mem==null)return;
         target=c.H;sourcePid=NativeReader.WindowPid(target);if(sourcePid==0){RefreshWindows();return;}
-        cachedList=cachedParent=cachedHeader=IntPtr.Zero;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=matchedRows=newImportant=alertCount=0;lastNotice=DateTime.MinValue;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
+        cachedList=cachedParent=cachedHeader=IntPtr.Zero;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=matchedRows=newImportant=alertCount=readMs=0;lastNotice=DateTime.MinValue;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
         start.Enabled=refresh.Enabled=window.Enabled=false;stop.Enabled=true;
         SetHealth("İlk tam liste okunuyor…",Color.DarkOrange);
     }
@@ -164,29 +165,32 @@ sealed class MainForm:Form {
         monitoring=false;ClearWorker();start.Enabled=mem!=null&&window.Items.Count>0;refresh.Enabled=window.Enabled=true;stop.Enabled=false;
         SetHealth(why,critical?Color.Firebrick:Color.SlateGray);if(critical){Play("İzleme");ShowNotice("İzleme durdu",why,ToolTipIcon.Error);}
     }
-    void SetHealth(string value,Color color){health.Text=value;health.ForeColor=color;tray.Text="Otomasyon Alarm - "+(monitoring?"İzleme açık":"İzleme kapalı");}
+    void SetHealth(string value,Color color){health.Text=value;health.ForeColor=color;healthTip.SetToolTip(health,value);tray.Text="Otomasyon Alarm - "+(monitoring?"İzleme açık":"İzleme kapalı");}
     void StartWorker(){
         scans++;UpdateSummary();
         try{
             reportPath=Path.Combine(Path.GetTempPath(),"Trend963Alarm-"+Guid.NewGuid().ToString("N")+".json");
             string args="--read "+target.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+cachedList.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+cachedParent.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+cachedHeader.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+sourcePid.ToString(CultureInfo.InvariantCulture)+" \""+reportPath+"\"";
             var pi=new ProcessStartInfo(Application.ExecutablePath,args){UseShellExecute=false,CreateNoWindow=true};
-            worker=Process.Start(pi);workerStart=DateTime.Now;
+            worker=Process.Start(pi);workerClock=Stopwatch.StartNew();
         }catch(Exception ex){ClearWorker();Failed(ex.Message);}
     }
     void Poll(){
         if(!monitoring)return;
         if(worker==null){if(DateTime.Now>=next)StartWorker();return;}
-        if(!worker.HasExited&&(DateTime.Now-workerStart).TotalSeconds<8)return;
+        if(!worker.HasExited&&workerClock.Elapsed.TotalSeconds<NativeReader.WorkerTimeoutSeconds)return;
         Snapshot snapshot=null;string error="";
         if(worker.HasExited&&File.Exists(reportPath)){
             try{snapshot=Storage.Deserialize<Snapshot>(File.ReadAllText(reportPath));if(snapshot==null)error="Boş okuma sonucu.";}
             catch(Exception ex){error="Okuma yanıtı geçersiz: "+ex.Message;}
-        }else error="Trend yavaş yanıt veriyor; okuma zaman aşımı.";
+        }else error=worker.HasExited?"Okuyucu yanıt dosyası üretmeden kapandı (çıkış kodu "+worker.ExitCode+").":"Trend yavaş yanıt veriyor; okuma zaman aşımı.";
         bool timedOut=!worker.HasExited;
         ClearWorker();
-        if(timedOut||(snapshot!=null&&(snapshot.Error??"").StartsWith("Trend yavaş"))){Halt("Koruma: Trend yavaş yanıt verdi. İzleme durduruldu; Trend kontrol edilmeli.",true);return;}
-        if(snapshot==null||!String.IsNullOrEmpty(snapshot.Error)||snapshot.Rows==null||snapshot.Rows.Count!=snapshot.NativeCount||snapshot.ListHandle==0||snapshot.ParentHandle==0||snapshot.HeaderHandle==0||snapshot.SourcePid!=sourcePid){Failed(snapshot==null?error:(!String.IsNullOrEmpty(snapshot.Error)?snapshot.Error:"Eksik veya doğrulanamayan liste."));return;}
+        if(snapshot!=null)readMs=snapshot.ReadMilliseconds;
+        string detail=snapshot==null?error:(!String.IsNullOrEmpty(snapshot.Error)?snapshot.Error:"Eksik veya doğrulanamayan liste.");
+        if(snapshot!=null)detail+=" ["+snapshot.ReadStage+"; "+snapshot.ReadMilliseconds+" ms]";
+        if(timedOut||(snapshot!=null&&(snapshot.Error??"").StartsWith("Trend yavaş"))){Halt("Koruma: "+detail+" İzleme durduruldu; Trend kontrol edilmeli.",true);return;}
+        if(snapshot==null||!String.IsNullOrEmpty(snapshot.Error)||snapshot.Rows==null||snapshot.Rows.Count!=snapshot.NativeCount||snapshot.ListHandle==0||snapshot.ParentHandle==0||snapshot.HeaderHandle==0||snapshot.SourcePid!=sourcePid){Failed(detail);return;}
         try{
             bool rebound=cachedList.ToInt64()!=snapshot.ListHandle||cachedParent.ToInt64()!=snapshot.ParentHandle||cachedHeader.ToInt64()!=snapshot.HeaderHandle;
             cachedList=new IntPtr(snapshot.ListHandle);cachedParent=new IntPtr(snapshot.ParentHandle);cachedHeader=new IntPtr(snapshot.HeaderHandle);
@@ -201,7 +205,7 @@ sealed class MainForm:Form {
             lastSourceHidden=snapshot.HiddenSource;
             if(result.Changed){lastChanged=now;staleSound=false;}
 
-            next=now.AddSeconds(45);
+            next=now.AddSeconds(NativeReader.PollSeconds);
             if(result.Gap){Play("İzleme");ShowNotice("Kayıt aralığı kaçmış olabilir","Önceki listeyle ortak kayıt yok. Alarm geçmişini elle kontrol edin.",ToolTipIcon.Warning);}
             if(snapshot.HiddenSource&&(!hiddenFresh||(now-lastChanged).TotalSeconds>=135)){
                 SetHealth("Gizli liste okunuyor • güncellik henüz doğrulanmadı • "+now.ToString("HH:mm:ss"),Color.DarkOrange);
@@ -223,9 +227,9 @@ sealed class MainForm:Form {
         }catch(Exception ex){Halt("İzleme işleme hatası: "+ex.Message,true);}
     }
     void Failed(string why){
-        fails++;next=DateTime.Now.AddSeconds(90);UpdateSummary();SetHealth("Veri okunamadı ("+fails+") — "+why,Color.Firebrick);
+        fails++;next=DateTime.Now.AddSeconds(NativeReader.RetrySeconds);UpdateSummary();SetHealth("Veri okunamadı ("+fails+") — "+why,Color.Firebrick);
         if(fails>=3){Halt("Koruma: 3 başarısız okuma sonrası izleme durduruldu. "+why,true);return;}
-        if(fails>=2&&!hadFailure){hadFailure=true;Play("İzleme");ShowNotice("İzleme kesildi","Trend alarm listesi okunamıyor. Mevcut alarm sistemi kontrol edilmeli.",ToolTipIcon.Warning);}
+        if(fails>=2&&!hadFailure){hadFailure=true;Play("İzleme");ShowNotice("İzleme kesildi","Trend alarm listesi okunamıyor. Mevcut alarm sistemi kontrol edilmeli.\n\n"+why,ToolTipIcon.Warning);}
     }
     void ClearWorker(){
         if(worker!=null){try{if(!worker.HasExited){worker.Kill();worker.WaitForExit(1000);}}catch{}worker.Dispose();worker=null;}
@@ -259,7 +263,7 @@ sealed class MainForm:Form {
     }
     void UpdateSummary(){
         if(mem==null)return;
-        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?"Bu oturumda yok":lastGood.ToString("HH:mm:ss"))+" | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>Rules.Visible(mem,x,false))+" | Eşleşen: "+matchedRows+" | Yeni önemli: "+newImportant+" | Bildirilen: "+alertCount+" | Son uyarı: "+(lastNotice==DateTime.MinValue?"—":lastNotice.ToString("HH:mm:ss"));
+        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?"Bu oturumda yok":lastGood.ToString("HH:mm:ss"))+" | Okuma: "+readMs+" ms | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>Rules.Visible(mem,x,false))+" | Eşleşen: "+matchedRows+" | Yeni önemli: "+newImportant+" | Bildirilen: "+alertCount+" | Son uyarı: "+(lastNotice==DateTime.MinValue?"—":lastNotice.ToString("HH:mm:ss"));
     }
     void Render(){
         if(mem==null)return;
@@ -467,6 +471,25 @@ static class Program {
             var normal=Sample("29 Aralık 2026 Salı 12:03:00","DEMO Ölçüm","Automatic data recording OK");
             var com=Sample("29 Aralık 2026 Salı 12:04:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
             var com2=Sample("29 Aralık 2026 Salı 12:05:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
+            // Exact production reader traversal: non-row header, 100 newest-first rows,
+            // only two anchor row texts on the second zero-offset enumeration.
+            var full=new object[101];full[0]=null;
+            for(int i=1;i<full.Length;i++)full[i]=i==1?next:i==100?old:com;
+            int enumerations=0,rowReads=0;
+            var parsed=NativeReader.ReadRows(100,101,()=>{enumerations++;return full;},item=>{rowReads++;return item as EventRow;},()=>101,()=>{},phase=>{});
+            Check(parsed.Count==100&&parsed[0].Id==next.Id&&parsed[99].Id==old.Id&&enumerations==2&&rowReads==103,"single 100-row scan plus two anchors");
+            bool raceRejected=false;enumerations=0;
+            var shifted=(object[])full.Clone();shifted[1]=again;
+            try{NativeReader.ReadRows(100,101,()=>++enumerations==1?full:shifted,item=>item as EventRow,()=>101,()=>{},phase=>{});}catch(InvalidOperationException){raceRejected=true;}
+            Check(raceRejected,"same-size rolling list head change rejected");
+            bool incompleteRejected=false;
+            try{NativeReader.ReadRows(100,101,()=>full.Take(100).ToArray(),item=>item as EventRow,()=>101,()=>{},phase=>{});}catch(InvalidOperationException){incompleteRejected=true;}
+            Check(incompleteRejected,"incomplete list rejected");
+            bool changedCountRejected=false;
+            try{NativeReader.ReadRows(100,101,()=>full,item=>item as EventRow,()=>100,()=>{},phase=>{});}catch(InvalidOperationException){changedCountRejected=true;}
+            Check(changedCountRejected,"changing child count rejected");
+            Check(NativeReader.ReadRows(0,0,()=>new object[0],item=>null,()=>0,()=>{},phase=>{}).Count==0,"empty list");
+            Check(NativeReader.ReadBudgetSeconds<NativeReader.WorkerTimeoutSeconds&&NativeReader.PollSeconds>=45&&NativeReader.RetrySeconds>=90,"protective timings");
             var m=new Memory();
             Check(Rules.Apply(m,new List<EventRow>{old},t).Alerts.Count==0,"baseline silence");
             Check(Rules.Apply(m,new List<EventRow>{cleared,old},t.AddMinutes(1)).Alerts.Count==0,"clear silence");

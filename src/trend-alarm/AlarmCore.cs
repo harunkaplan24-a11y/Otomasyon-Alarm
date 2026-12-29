@@ -30,6 +30,8 @@ public sealed class Snapshot {
     public long HeaderHandle {get;set;}
     public uint SourcePid {get;set;}
     public string ReadAt {get;set;}
+    public string ReadStage {get;set;}
+    public long ReadMilliseconds {get;set;}
     public Snapshot(){Rows=new List<EventRow>();Error="";}
 }
 public sealed class Incident {
