@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using Accessibility;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm • Trend 963 Merkezi Liste Testi")]
-[assembly:System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
 namespace TrendDiagnostic {
 static class Safe {
     public static bool Sensitive(string text){return Regex.IsMatch(text??"",@"(?i)password|passwd|passcode|credential|user\s*name|login|log\s*in|sign\s*in|kullanıcı\s*adı|şifre|parola|session\s*token");}
@@ -34,6 +34,18 @@ static class Native {
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h,EnumProc f,IntPtr p);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [StructLayout(LayoutKind.Sequential)] internal struct Rect {public int L,T,R,B;}
+    [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr h,out Rect r);
+    [DllImport("user32.dll")] internal static extern bool PrintWindow(IntPtr w,IntPtr dc,uint flags);
+    [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
+    // Exact standard-control class + pointer-free, read-only item count; no cross-process memory or writes.
+    public static string ListCount(IntPtr h){
+        if(!String.Equals(Class(h),"SysListView32",StringComparison.OrdinalIgnoreCase))return "standart SysListView32 değil";
+        IntPtr result;return SendMessageTimeout(h,0x1004,IntPtr.Zero,IntPtr.Zero,2,1000,out result)!=IntPtr.Zero?result.ToInt64().ToString(CultureInfo.InvariantCulture):"yanıt alınamadı";
+    }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder s,int n);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
@@ -51,7 +63,7 @@ sealed class Choice {
 sealed class Scanner {
     readonly StringBuilder body=new StringBuilder();readonly Stopwatch clock=Stopwatch.StartNew();
     int uiNodes,msNodes,rows,occurred,cleared,errors;bool limit;readonly HashSet<string> events=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    bool Stop(){if(clock.ElapsedMilliseconds>20000||uiNodes+msNodes>=1200||body.Length>150000){limit=true;return true;}return false;}
+    bool Stop(){if(clock.ElapsedMilliseconds>14500||uiNodes+msNodes>=1200||body.Length>150000){limit=true;return true;}return false;}
     void Line(string text){
         if(String.IsNullOrWhiteSpace(text)||body.Length>150000)return;
         text=Safe.Clean(text);
@@ -60,39 +72,108 @@ sealed class Scanner {
         string kind=Safe.EventKind(text);
         if(kind!="OTHER"&&events.Add(text)){if(kind=="OCCURRED")occurred++;else cleared++;}
     }
+    static IntPtr Handle(AutomationElement e){try{return new IntPtr(e.Current.NativeWindowHandle);}catch{return IntPtr.Zero;}}
+    static AutomationElement FindNamed(AutomationElement e,string name){
+        if(e==null)return null;
+        if(String.Equals(Name(e),name,StringComparison.OrdinalIgnoreCase))return e;
+        return e.FindFirst(TreeScope.Descendants,new AndCondition(new PropertyCondition(AutomationElement.NameProperty,name),new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
+    }
     public string Run(IntPtr selected){
-        if(!Native.IsWindow(selected))return "Seçilen pencere artık açık değil. Yenileyip tekrar seçin.";
-        body.AppendLine("Windows UI Automation verileri");
-        try {var root=AutomationElement.FromHandle(selected);if(root!=null)WalkUia(root,0,"1");}catch(Exception ex){errors++;Line("UIA erişim hatası: "+ex.GetType().Name);}
-        if(!Stop()){
-            body.AppendLine();body.AppendLine("Microsoft Active Accessibility (MSAA) verileri");
-            var handles=new List<IntPtr>{selected};
-            Native.EnumChildWindows(selected,delegate(IntPtr w,IntPtr p){
-                if(handles.Count>=35)return false;
-                string c=Native.Class(w);
-                if(Regex.IsMatch(c,@"(?i)list|grid|table|report|tree|dataview|datawindow|client"))handles.Add(w);
+        if(!Native.IsWindow(selected)||!Native.IsWindowVisible(selected)||!Native.Trend(selected))return "Seçilen Trend 963 penceresi açık değil. Yenileyip tekrar seçin.";
+        if(Native.IsIconic(selected))return "Trend 963 küçültülmüş. Incoming Alarms sekmesini açık bırakıp tekrar deneyin.";
+        body.AppendLine("HEDEFLİ OKUMA: Incoming Alarms > List1");
+        AutomationElement list=null;IntPtr listHandle=IntPtr.Zero,paneHandle=IntPtr.Zero;
+        try {
+            var root=AutomationElement.FromHandle(selected);
+            var pane=FindNamed(root,"Incoming Alarms");
+            if(pane!=null){
+                paneHandle=Handle(pane);
+                Line("Incoming Alarms bulundu; HWND="+(paneHandle!=IntPtr.Zero?"var":"yok"));
+                list=FindNamed(pane,"List1");
+            }
+            if(list!=null){
+                listHandle=Handle(list);
+                Line("List1 bulundu; HWND="+(listHandle!=IntPtr.Zero?"var":"yok")+"; UIA sınıfı="+list.Current.ClassName);
+                WalkUia(list,0,"LIST");
+            }else Line("Görünür Incoming Alarms / List1 UIA üzerinden bulunamadı.");
+        }catch(Exception ex){errors++;Line("UIA erişim hatası: "+ex.GetType().Name);}
+        var handles=new List<IntPtr>();
+        if(listHandle!=IntPtr.Zero&&Native.IsChild(selected,listHandle)&&Native.IsWindowVisible(listHandle))handles.Add(listHandle);
+        if(handles.Count==0&&paneHandle!=IntPtr.Zero&&Native.IsChild(selected,paneHandle)){
+            Native.EnumChildWindows(paneHandle,delegate(IntPtr w,IntPtr p){
+                if(handles.Count>=6||Stop())return false;
+                if(Native.IsWindowVisible(w)&&Regex.IsMatch(Native.Class(w),@"(?i)list|grid|table|report|dataview|datawindow"))handles.Add(w);
                 return true;
             },IntPtr.Zero);
-            foreach(IntPtr h in handles){
-                if(Stop())break;
-                try{
-                    Guid iid=new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-                    IAccessible a;if(Native.AccessibleObjectFromWindow(h,0xFFFFFFFC,ref iid,out a)<0||a==null)continue;
-                    body.AppendLine("Windows bileşeni: "+Safe.Clean(Native.Class(h)));
-                    WalkMs(a,0,0,"M");
-                }catch{errors++;}
-            }
         }
-        var title=new StringBuilder();title.AppendLine("TREND 963 — MERKEZİ ALARM LİSTESİ OKUMA TESTİ");
+        if(handles.Count==0)Line("Alarm listesine ait kesin Windows bileşeni saptanamadı; diğer sekmeler taranmadı.");
+        foreach(IntPtr h in handles){
+            if(Stop())break;
+            Line("Liste HWND sınıfı: "+Native.Class(h)+" | Win32 satır sayısı: "+Native.ListCount(h));
+            try{
+                Guid iid=new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+                IAccessible a;int hr=Native.AccessibleObjectFromWindow(h,0xFFFFFFFC,ref iid,out a);
+                Line("MSAA OBJID_CLIENT sonucu: 0x"+hr.ToString("X8"));
+                if(hr>=0&&a!=null)WalkMs(a,0,0,"LIST-MSAA");
+            }catch(Exception ex){errors++;Line("MSAA erişim hatası: "+ex.GetType().Name);}
+        }
+        bool ocrFound=false;
+        if(occurred+cleared==0&&handles.Count==1&&clock.ElapsedMilliseconds<10000&&!Stop()){
+            Line("Doğrudan metin yok. Listeye özel pencere görüntüsü OCR denemesi.");
+            int previous=occurred+cleared;
+            TryOcr(handles[0]);
+            ocrFound=occurred+cleared>previous;
+        }
+        var title=new StringBuilder();title.AppendLine("TREND 963 — HEDEFLİ MERKEZİ LİSTE TESTİ 0.2");
         title.AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         title.AppendLine("Windows düğümleri: "+uiNodes+" | MSAA düğümleri: "+msNodes+" | Grid satırları: "+rows+" | hata: "+errors);
         title.AppendLine("Metinde OCCURRED: "+occurred+" | CLEARED: "+cleared+" (test satırlarında görülen ifadeler, canlı alarm toplamı değildir)");
-        if(occurred>0||cleared>0)title.AppendLine("SONUÇ: Alarm durumu metinleri bulunabildi. Ekipman adı, açıklama, kontrolör ve zaman bilgisinin aynı satıra ait olup olmadığı kontrol edilmeli.");
+        if(ocrFound)title.AppendLine("SONUÇ: Görüntü OCR ile alarm kelimesi okundu; canlı veri, satır eşleşmesi ve arka plan güncelliği doğrulanmış değildir.");
+        else if(occurred>0||cleared>0)title.AppendLine("SONUÇ: Doğrudan erişilebilir alarm durumu metinleri bulundu. Ekipman, açıklama, kontrolör ve zamanın aynı satıra ait olup olmadığı kontrol edilmeli.");
         else title.AppendLine("SONUÇ: OCCURRED/CLEARED metinleri bulunamadı. Açık alarm listesinin verilerinin Windows erişilebilirlik arayüzünden sunulup sunulmadığı kesinleşmedi.");
         if(limit)title.AppendLine("Tarama sınırlandırıldı. Bu sonuç tüm kayıtları okuduğumuz anlamına gelmez.");
         title.AppendLine("Salt okunur test. Alarm onaylama/müdahale/ekran değiştirme yok. Alarm özelliği etkin değil. Paylaşmadan önce raporu kontrol edin.");
         title.AppendLine();title.Append(body);
         return title.ToString();
+    }
+    void TryOcr(IntPtr h){
+        string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ocr"), exe=Path.Combine(dir,"tesseract.exe");
+        if(!File.Exists(exe)){Line("OCR paketi yok. ZIP dosyasını tamamıyla çıkarın.");return;}
+        Native.Rect r;if(!Native.GetWindowRect(h,out r)){Line("Liste boyutu okunamadı.");return;}
+        int w=r.R-r.L,height=r.B-r.T;
+        if(w<100||height<100||w>4000||height>2500){Line("Liste boyutu uygun değil.");return;}
+        string file=Path.Combine(Path.GetTempPath(),"OA-Trend-OCR-"+Guid.NewGuid().ToString("N")+".png");
+        try{
+            using(var b=new Bitmap(w,height)){
+                using(var g=Graphics.FromImage(b)){
+                    g.Clear(Color.Black);IntPtr dc=g.GetHdc();bool ok;
+                    try{ok=Native.PrintWindow(h,dc,2);if(!ok)ok=Native.PrintWindow(h,dc,0);}finally{g.ReleaseHdc(dc);}
+                    if(!ok){Line("PrintWindow liste görüntüsünü vermedi.");return;}
+                }
+                // Detect a blank capture before OCR; only the alarm-list HWND is rendered.
+                int min=255,max=0;
+                for(int y=0;y<height;y+=3)for(int x=0;x<w;x+=3){Color c=b.GetPixel(x,y);int v=(c.R+c.G+c.B)/3;min=Math.Min(min,v);max=Math.Max(max,v);}
+                if(max-min<12){Line("Liste görüntüsü boş/tek renkli.");return;}
+                // Retain full width; the right-hand scrollbar may vary by display.
+                int width=w;
+                using(var scaled=new Bitmap(width*2,height*2)){
+                    using(var g=Graphics.FromImage(scaled)){g.Clear(Color.White);g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;g.DrawImage(b,new Rectangle(0,0,width*2,height*2),new Rectangle(0,0,width,height),GraphicsUnit.Pixel);}
+                    scaled.Save(file,System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            string args="\""+file+"\" stdout --tessdata-dir \""+Path.Combine(dir,"tessdata")+"\" -l tur+eng --oem 1 --psm 6";
+            var pi=new ProcessStartInfo(exe,args){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
+            pi.EnvironmentVariables["OMP_THREAD_LIMIT"]="2";
+            var result=new StringBuilder();using(var proc=new Process()){
+                proc.StartInfo=pi;proc.OutputDataReceived+=delegate(object sender,DataReceivedEventArgs e){if(e.Data!=null)result.AppendLine(e.Data);};proc.ErrorDataReceived+=delegate{};
+                proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();
+                if(!proc.WaitForExit(14000)){proc.Kill();proc.WaitForExit(1000);Line("OCR zaman aşımı.");return;}
+                proc.WaitForExit();if(proc.ExitCode!=0){Line("OCR çalıştırılamadı: "+proc.ExitCode);return;}
+            }
+            body.AppendLine("OCR metni (deneme; görüntü eski veya eksik olabilir):");
+            foreach(string line in result.ToString().Split('\n'))Line(line);
+        }catch(Exception ex){errors++;Line("Görüntü okuma hatası: "+ex.GetType().Name);}
+        finally{try{File.Delete(file);}catch{}}
     }
     static string Name(AutomationElement e){try{return e.Current.Name??"";}catch{return "";}}
     bool SkipUia(AutomationElement e){
@@ -137,7 +218,7 @@ sealed class Scanner {
             }
         }catch{errors++;}
         try{
-            var walker=TreeWalker.ControlViewWalker;AutomationElement c=walker.GetFirstChild(e);int i=0;
+            var walker=TreeWalker.RawViewWalker;AutomationElement c=walker.GetFirstChild(e);int i=0;
             while(c!=null&&!Stop()&&i<500){WalkUia(c,depth+1,path+"."+i);i++;c=walker.GetNextSibling(c);}
         }catch{errors++;}
     }
@@ -149,13 +230,23 @@ sealed class Scanner {
         // Never read protected or editable text fields, credential controls, or combo edits.
         if((state&0x20000000)!=0||role==0x2e||(role==0x2a&&(state&0x40)==0)||Safe.Sensitive(n))return;
         try{v=a.get_accValue(child)??"";}catch{}
-        if(!Safe.Sensitive(n+" "+v)&&(!String.IsNullOrWhiteSpace(n)||!String.IsNullOrWhiteSpace(v)))Line(path+" [rol "+role+"] "+n+(v==n?"":" | "+v));
+        string desc="";try{desc=a.get_accDescription(child)??"";}catch{}
+        if(!Safe.Sensitive(n+" "+v+" "+desc)&&(!String.IsNullOrWhiteSpace(n)||!String.IsNullOrWhiteSpace(v)||!String.IsNullOrWhiteSpace(desc)))Line(path+" [rol "+role+"] "+n+(v==n?"":" | "+v)+(desc.Length==0||desc==n||desc==v?"":" | Açıklama: "+desc));
         if(!(child is int)||(int)child!=0)return;
         int count=0;try{count=a.accChildCount;}catch{return;}
+        if(depth==0)Line(path+" [MSAA kök] rol="+role+" | çocuk="+count);
         count=Math.Min(count,250);if(count<=0)return;
         var arr=new object[count];
         try{
-            int obtained;int hr=Native.AccessibleChildren(a,0,count,arr,out obtained);if(hr<0)return;
+            int obtained;int hr=Native.AccessibleChildren(a,0,count,arr,out obtained);
+            if(hr<0||obtained==0){
+                if(depth==0)Line(path+" AccessibleChildren: 0x"+hr.ToString("X8")+"; doğrudan çocuk kimliği deneniyor.");
+                for(int i=1;i<=count&&!Stop();i++){
+                    object obj=null;try{obj=a.get_accChild(i);}catch{}
+                    IAccessible ac=obj as IAccessible;if(ac!=null)WalkMs(ac,0,depth+1,path+"."+i);else WalkMs(a,i,depth+1,path+"."+i);
+                }
+                return;
+            }
             for(int i=0;i<Math.Min(obtained,count)&&!Stop();i++){
                 IAccessible ac=arr[i] as IAccessible;
                 if(ac!=null)WalkMs(ac,0,depth+1,path+"."+i);
@@ -172,7 +263,7 @@ sealed class MainForm:Form {
     readonly Label status=new Label{AutoSize=true};
     readonly Timer timer=new Timer{Interval=250};Process worker;string temp;DateTime started;
     public MainForm(){
-        Text="Trend 963 Merkezi Alarm Listesi Testi";StartPosition=FormStartPosition.CenterScreen;Size=new Size(1010,680);MinimumSize=new Size(700,450);Font=new Font("Segoe UI",10);
+        Text="Trend 963 Merkezi Alarm Listesi Testi 0.2";StartPosition=FormStartPosition.CenterScreen;Size=new Size(1010,680);MinimumSize=new Size(700,450);Font=new Font("Segoe UI",10);
         var head=new Panel{Dock=DockStyle.Top,Height=155,Width=ClientSize.Width,BackColor=Color.FromArgb(231,240,249)};
         head.Controls.Add(new Label{Text="Merkezi alarm listesi • salt okunur test",Font=new Font("Segoe UI",18,FontStyle.Bold),AutoSize=true,Location=new Point(16,10)});
         head.Controls.Add(new Label{Text="Trend 963 içinde Incoming Alarms sekmesini aç; aşağıdan native pencereyi seç.",AutoSize=true,Location=new Point(18,52)});
@@ -221,6 +312,7 @@ sealed class MainForm:Form {
 }
 static class Program {
     [STAThread] static int Main(string[] args){
+        try{Native.SetProcessDPIAware();}catch{}
         if(args.Length==1&&args[0]=="--self-test")return Safe.EventKind("LOW VALUE CLEARED")=="CLEARED"&&Safe.EventKind("DIGIN ON OCCURRED")=="OCCURRED"&&Safe.EventKind("Automatic data recording OK")=="OTHER"&&Safe.Clean("SID=abc")=="[gizlendi]"?0:1;
         if(args.Length==3&&args[0]=="--worker"){
             try{long w=Int64.Parse(args[1],CultureInfo.InvariantCulture);File.WriteAllText(args[2],new Scanner().Run(new IntPtr(w)),new UTF8Encoding(true));return 0;}

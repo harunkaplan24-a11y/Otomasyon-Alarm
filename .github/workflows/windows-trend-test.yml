@@ -26,6 +26,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $LASTEXITCODE" }
           $test = Start-Process (Get-Item dist/Trend963Test.exe).FullName -ArgumentList '--self-test' -PassThru -Wait
           if ($test.ExitCode -ne 0) { throw "Self-test failed" }
+      - name: Package portable OCR fallback
+        shell: pwsh
+        run: |
+          choco install tesseract --version=5.5.0.20241111 --yes --no-progress
+          if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1641 -and $LASTEXITCODE -ne 3010) { throw "OCR install failed" }
+          $source = @("$env:ProgramFiles\Tesseract-OCR", "${env:ProgramFiles(x86)}\Tesseract-OCR", "C:\tools\tesseract") | Where-Object { Test-Path (Join-Path $_ 'tesseract.exe') } | Select-Object -First 1
+          if (!$source) { throw "OCR install not found" }
+          New-Item -ItemType Directory -Force dist/ocr/tessdata, dist/ocr/licenses | Out-Null
+          Copy-Item (Join-Path $source 'tesseract.exe') dist/ocr
+          Get-ChildItem $source -Filter '*.dll' | Copy-Item -Destination dist/ocr
+          Get-ChildItem $source -File | Where-Object { $_.Name -match 'license|notice|copying|copyright|readme' } | Copy-Item -Destination dist/ocr/licenses
+          Get-ChildItem $source -Directory | Where-Object { $_.Name -match '^(doc|licenses?)$' } | Copy-Item -Recurse -Destination dist/ocr/licenses
+          $base = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0'
+          foreach ($lang in @('tur','eng')) {
+            Invoke-WebRequest "$base/$lang.traineddata" -OutFile "dist/ocr/tessdata/$lang.traineddata"
+          }
+          Invoke-WebRequest "$base/LICENSE" -OutFile dist/ocr/licenses/tessdata-LICENSE.txt
+          Invoke-WebRequest 'https://raw.githubusercontent.com/tesseract-ocr/tesseract/5.5.0/LICENSE' -OutFile dist/ocr/licenses/Tesseract-LICENSE.txt
+          & dist/ocr/tesseract.exe --list-langs --tessdata-dir dist/ocr/tessdata
+          if ($LASTEXITCODE -ne 0) { throw "OCR test failed" }
           Copy-Item README-trend963.md dist/KULLANIM.txt
           Compress-Archive -Path dist/* -DestinationPath Trend963Test.zip
       - uses: actions/upload-artifact@v4
@@ -38,5 +58,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "trend963-test-$env:GITHUB_RUN_NUMBER"
-          gh release create $tag dist/Trend963Test.exe Trend963Test.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Trend 963 Merkezi Liste Testi $env:GITHUB_RUN_NUMBER" --notes "Native Trend 963 alarm listesi icin salt okunur UIA/MSAA testi. Canli alarm izleme veya kumanda yoktur." --prerelease
+          gh release create $tag dist/Trend963Test.exe Trend963Test.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Trend 963 Merkezi Liste Testi $env:GITHUB_RUN_NUMBER" --notes "Hedefli Incoming Alarms / List1 UIA/MSAA ve yerel OCR testi. OCR icin ZIP dosyasini tamamen cikarin. Canli alarm izleme veya kumanda yoktur." --prerelease
           if ($LASTEXITCODE -ne 0) { throw "Release failed" }
