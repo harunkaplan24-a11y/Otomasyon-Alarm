@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.3)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.4)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -37,3 +37,9 @@ Normal küçültme görev çubuğunu korur. Tekil uygulama yeniden başlatıldı
 Varsayılan önemli olaylar: arıza, donma, güvenlik, ısıtıcı, haberleşme, yüksek/düşük değer ve açıkça kritik/yüksek/acil öncelikli kayıtlar. Diğer OCCURRED/CLEARED ve tanımlanamayan olaylar varsayılan sessiz ve ana listede gizlidir; Önem filtreleri ile açılabilir. Aynı devam eden olayların tekrarları ana görünümde gizlenir, Tüm kayıtları göster seçeneği filtreyi yalnız görünümde kaldırır (ses tercihlerini değiştirmez). Rutini okuma ve yinelenme kontrolü sürer, önceki hafıza silinmez. Özellikle sahadaki adlandırmalar farklıysa filtrelerin kapsamını yetkili personel doğrulamalıdır; ana Trend alarm sistemi her zaman korunmalıdır.
 
 Seçilen WAV dosyası yerel hafıza klasörüne kopyalanır, adı ekranda gösterilir ve tüm önemli ekipman uyarılarında aynı ses kullanılır. Sesi dene aynı oynatma yolunu kullanır. İzleme kesintisi ayrı Windows sistem sesiyle bildirilir. WAV okunamıyorsa açık durum mesajı ve Windows varsayılan alarm sesi kullanılır; MP3 desteklenmez. NativeReader ve arka plan bağlantısı önceki sürümden değişmemiştir.
+
+## 0.5.4 — Ekipman odaklı profil
+
+Varsayılan sesli ve önemli görünüm: KS/AHU/klima santrali arıza, donma, alarm; elektrikli ısıtıcı (EH / ELK ISITICI / HEATER) alarm, timeout, arıza; EF/egzoz fanı gerçek alarm/arızaları; ana ısıtma-soğutma-trijen ekranındaki kazan, chiller, soğutma kulesi, jeneratör, absorbsiyon chiller, su depoları, kullanım suyu/eşanjör/akümülasyon tankları, kolektör, yangın hattı ve buhar jeneratörü gibi ekipmanların açık alarm veya yapılandırılmış yüksek/düşük değer olayları. Klima santralinde sıradan basınç/sıcaklık değerleri, filtre/HEPA kirliliği ve IGK pompa arızaları varsayılan önemli görünümden çıkarılır. Filtre/IGK pompa istisnaları ek filtreler seçilse de ses vermez. Diğer değer/haberleşme/olay grupları isteğe bağlıdır. "Tüm kayıtları göster" görüntü filtresini kaldırır, ses kuralını değiştirmez.
+
+Eşleştirme merkezi listedeki Module label ve Description metinlerine bağlıdır; şemaların tamamı doğrudan okunmaz. Gerçek saha kısaltmaları henüz bütünüyle doğrulanmadı. Trend tarafından bir alarm olayı oluşturulmayan 92% depo durumu bu sürüm tarafından ayrı ölçülemez. Trend'de tanımlı HIGH VALUE olayının eşik değerini uygulama bilemez. Eski alarm hafızası, WAV seçimi ve 0.5.2 kaynak okuma mantığı korunur. Ana alarm sisteminde hiçbir kural silinmez/değiştirilmez.

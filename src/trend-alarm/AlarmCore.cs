@@ -114,6 +114,7 @@ internal static class Rules {
         if(Regex.IsMatch(d,@"\b(DEAF ETHERNET NODE|COMMUNICATION (FAILURE|FAULT|ERROR|LOST)|NETWORK (FAILURE|FAULT|ERROR)|HABERLESME (HATASI|ARIZASI|KESILDI))\b"))return "Haberleşme";
         if(Regex.IsMatch(m+" "+d,@"\b(DONMA|FROST|FREEZE|FREEZING|ANTIFROST|FREEZESTAT|DONMA TERMOSTATI)\b"))return "Donma";
         if(Regex.IsMatch(m+" "+d,@"\b(ARIZA|ARIZASI|FAULT|FAILURE|TRIP)\b"))return "Arıza";
+        if(Regex.IsMatch(m+" "+d,@"\b(TIME\s*[- ]?\s*OUT|ZAMAN ASIMI)\b"))return "Timeout";
         if(Regex.IsMatch(m+" "+d,@"\b(YANGIN|DUMAN|FIRE|SMOKE|FLOOD|SU BASKINI|GAZ KACAGI|GAS LEAK|ACIL DURUM|EMERGENCY)\b"))return "Güvenlik";
         if(Regex.IsMatch(m+" "+d,@"\b(ISITICI|HEATER|HEATERS|ELEKTRIKLI ISITMA|ELECTRIC(AL)? HEATING)\b"))return "Isıtıcı";
         if(d.Contains("HIGH VALUE"))return "Yüksek değer";
@@ -121,29 +122,62 @@ internal static class Rules {
         return "Alarm";
     }
     public static void EnsureFilters(Memory mem){
-        if(mem.FilterVersion!=0)return;
-        // Migrate existing memory without removing any historical or active records.
-        mem.IncludeValues=true;mem.IncludeCommunication=true;mem.IncludeOther=false;
-        mem.ReviewSound=false;mem.FilterVersion=1;
-        // Old versions classified some heater/safety events as generic alarms.
-        foreach(var e in mem.Log.Where(x=>x.Category=="Alarm")){
-            string category=Category(new EventRow{Module=e.Module,Description=e.Description});
-            if(category=="Isıtıcı"||category=="Güvenlik")e.Category=category;
-        }
-        foreach(var i in mem.Incidents.Values.Where(x=>x.Category=="Alarm")){
-            string category=Category(new EventRow{Module=i.Module,Description=i.Description});
-            if(category=="Isıtıcı"||category=="Güvenlik")i.Category=category;
-        }
+        if(mem.FilterVersion>=2)return;
+        // New focused profile. Keep every previously saved record and incident intact.
+        mem.IncludeValues=false;mem.IncludeCommunication=false;mem.IncludeOther=false;
+        mem.ReviewSound=false;mem.FilterVersion=2;
     }
-    public static bool PriorityImportant(string priority){
-        string p=Plain(priority);
-        return Regex.IsMatch(p,@"^(CRITICAL|HIGH|HIGH PRIORITY|URGENT|EMERGENCY|KRITIK|YUKSEK|ACIL|KRITIK ONCELIK|YUKSEK ONCELIK)$");
+    static bool Has(string text,string pattern){return Regex.IsMatch(text,pattern,RegexOptions.CultureInvariant);}
+    static bool IsAhu(string m){
+        return Has(m,@"\b(KS\s*[-_ ]\s*[A-Z0-9]|AHU\b|KLIMA SANTRAL\w*)");
     }
-    public static bool Important(Memory mem,string cat,string priority){
+    static bool IsHeater(string m){
+        return Has(m,@"\b(EH(?=\b|[-_])|ELK\.?\s*ISITICI\w*|ELEKTRIK(LI)?\s*ISITICI\w*|ISITICI\w*|HEATER\w*|ELEKTRIKLI ISITMA|ELECTRIC(AL)? HEATING)\b");
+    }
+    static bool IsExhaust(string m){
+        return Has(m,@"\b(EF\s*[-_ ]\s*[A-Z0-9]|EG[ZS]O[ZS]\w*|EXHAUST\s*FAN\w*)");
+    }
+    static bool IsPlant(string m){
+        return Has(m,@"\b(KAZAN\w*|KZ\s*[-_]\s*TM\b|CHILLER\w*|CH\s*[-_]\s*TM\b|ABS\s*[-_ ]?\s*CH\b|JET\s*SOGUTMA|SOGUTMA\s*KULE\w*|KULE\s*[-_ ]\s*\d|GEN\s*[-_ ]\s*\d|TRIJEN\w*|TRIGEN\w*|JENERATOR\w*|GENERATOR\w*|HEX\b|AKT\b|ACT\s*[-_]\s*TM\b|BJ\s*[-_]\s*TM\b|BUHAR\s*JEN\w*|KULLANIM\s*SUYU|HAM\s*SU\b|SU\s*DEPO\w*|YANGIN\s*(SU\w*|HAT\w*|BASINC\w*)|GIDIS\s*KOL{1,2}EKTOR\w*|DONUS\s*KOL{1,2}EKTOR\w*)");
+    }
+    static bool ExplicitFault(string t){
+        return Has(t,@"\b(ARIZA\w*|FAULT\w*|FAILURE\w*|TRIP\w*|ALARM\w*|DONMA\w*|FROST\w*|FREEZE\w*|FREEZING|ANTIFROST|FREEZESTAT|TIME\s*[- ]?\s*OUT|ZAMAN ASIMI|YANGIN|DUMAN|FIRE|SMOKE|EMERGENCY|ACIL DURUM)\b");
+    }
+    static bool NormalSignal(string t){
+        return Has(t,@"\b(START\s*[-/]?\s*STOP|START|STOP|CALISMA\w*|CALISIYOR|DURUYOR|DEVREDE|DURUM\w*|KOMUT\w*|FEEDBACK|FBACK|SET|KAYIT\w*|NORMAL|ARIZA YOK|ALARM YOK|FAULT FREE|NO ALARM|NO FAULT)\b");
+    }
+    static bool Excluded(string m,string d){
+        string t=m+" "+d;
+        // These nuisance signals stay out of audible/important lists, even with optional filters enabled.
+        if(Has(t,@"\b(FILTRE\w*|FILTER\w*|HEPA)\b")&&(IsAhu(m)||(!IsPlant(m)&&!IsHeater(m)&&!IsExhaust(m))))return true;
+        if(Has(t,@"\b(IGK|ISI GERI KAZANIM\w*|HEAT RECOVERY)\b")&&Has(t,@"\b(POMPA\w*|PUMP\w*)\b"))return true;
+        return false;
+    }
+    public static string FocusGroup(string module,string description){
+        string m=Plain(module),d=Plain(description),t=m+" "+d;
+        if(Excluded(m,d))return "";
+        bool heater=IsHeater(m),ahu=IsAhu(m),exhaust=IsExhaust(m),plant=IsPlant(m);
+        bool onOrClear=Has(d,@"\b(OCCURRED|CLEARED)\b");
+        // Without a structured occurrence, require an explicit abnormal description, not merely a fault-named point.
+        bool namedFault=onOrClear&&ExplicitFault(t)&&!Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
+        bool describedFault=ExplicitFault(d)&&!NormalSignal(d)&&!Has(d,@"\b(RESET|RESOLVED|RESTORED|ACKNOWLEDGED|CLEARED)\b");
+        bool fault=namedFault||describedFault;
+        if(heater)return fault?"Elektrikli ısıtıcı":"";
+        if(ahu&&!exhaust)return fault?"Klima santrali":"";
+        if(exhaust)return fault?"Egzoz fanı":"";
+        if(plant){
+            // Configured analog limit events on the main plant are important. No numeric level is inferred.
+            bool limit=onOrClear&&Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
+            if(fault||limit)return "Ana tesis";
+        }
+        return "";
+    }
+    public static bool Important(Memory mem,string cat,string module,string description){
         if(cat=="Veri boşluğu")return true;
-        if(PriorityImportant(priority))return true;
+        string m=Plain(module),d=Plain(description);
+        if(Excluded(m,d))return false;
+        if(FocusGroup(module,description)!="")return true;
         switch(cat){
-            case "Arıza":case "Donma":case "Güvenlik":case "Isıtıcı":return true;
             case "Yüksek değer":case "Düşük değer":return mem.IncludeValues;
             case "Haberleşme":return mem.IncludeCommunication;
             case "İncelenecek olay":return mem.ReviewSound;
@@ -151,10 +185,10 @@ internal static class Rules {
         }
     }
     public static bool Visible(Memory mem,Entry e,bool all){
-        return all||(Important(mem,e.Category,e.Priority)&&e.Result!="Devam ediyor — sessiz");
+        return all||(Important(mem,e.Category,e.Module,e.Description)&&e.Result!="Devam ediyor — sessiz");
     }
     public static bool Visible(Memory mem,Incident i,bool all){
-        return i.Active&&(all||Important(mem,i.Category,i.Priority));
+        return i.Active&&(all||Important(mem,i.Category,i.Module,i.Description));
     }
     public static string Kind(EventRow row){
         string d=Plain(row.Description);
@@ -196,7 +230,7 @@ internal static class Rules {
                 if(!mem.Incidents.TryGetValue(reviewKey,out item)){item=new Incident();mem.Incidents[reviewKey]=item;}
                 item.LastSeen=now.Ticks;item.Module=row.Module;item.Controller=row.Controller;item.Description=row.Description;item.Category=entry.Category;item.Priority=row.Priority;item.LastTime=row.Time;
                 if(result.Baseline){DateTime t;if(TimeOf(row.Time,out t)&&Day(t)==today)item.LastAudibleDay=today;}
-                else if(Important(mem,entry.Category,entry.Priority)&&item.LastAudibleDay!=today){item.LastAudibleDay=today;entry.Result="İnceleme uyarısı";result.Alerts.Add(entry);}
+                else if(Important(mem,entry.Category,entry.Module,entry.Description)&&item.LastAudibleDay!=today){item.LastAudibleDay=today;entry.Result="İnceleme uyarısı";result.Alerts.Add(entry);}
             }else{
                 string key=Key(row);Incident incident;
                 if(!mem.Incidents.TryGetValue(key,out incident)){
@@ -213,7 +247,7 @@ internal static class Rules {
                         if(TimeOf(row.Time,out t)&&Day(t)==today)incident.LastAudibleDay=today;
                         entry.Result="Başlangıç — sessiz";
                     }else if(wasActive)entry.Result="Devam ediyor — sessiz";
-                    else if(!Important(mem,cat,row.Priority))entry.Result="Önem filtresi — sessiz";
+                    else if(!Important(mem,cat,row.Module,row.Description))entry.Result="Önem filtresi — sessiz";
                     else if(mem.DailyQuiet&&incident.LastAudibleDay==today)entry.Result="Bugün bildirildi — sessiz";
                     else{
                         incident.LastAudibleDay=today;entry.Result=result.Gap?"Uyarı (izleme boşluğu)":"Yeni alarm";

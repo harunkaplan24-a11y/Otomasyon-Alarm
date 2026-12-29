@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.3.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.4.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -42,7 +42,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.3)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.4)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=7};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -89,19 +89,19 @@ sealed class MainForm:Form {
     void UpdateNote(string error=null){
         if(mem==null)return;
         string sound=String.IsNullOrWhiteSpace(mem.SoundPath)?"Windows varsayılanı":(String.IsNullOrWhiteSpace(mem.SoundName)?Path.GetFileName(mem.SoundPath):mem.SoundName);
-        note.Text=error??("Ses: "+sound+" • Önem filtresi aktif • İzleme kesilmesi ayrı sistem sesi • %92 depo takibi ayrı");
+        note.Text=error??("Ses: "+sound+" • Öncelikli ekipman profili aktif • İzleme kesilmesi ayrı sistem sesi • %92 depo takibi ayrı");
         note.ForeColor=error==null?Color.DimGray:Color.Firebrick;
     }
     void EditFilters(){
         if(mem==null)return;
-        using(var f=new Form{Text="Önemli alarm filtreleri",Size=new Size(590,380),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font,ShowInTaskbar=false}){
+        using(var f=new Form{Text="Önemli alarm filtreleri",Size=new Size(620,420),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font,ShowInTaskbar=false}){
             var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(18),AutoScroll=true};
-            var info=new Label{AutoSize=false,Width=510,Height=62,Text="Arıza, donma, güvenlik, ısıtıcı ve açıkça kritik öncelikli olaylar her zaman önemli kabul edilir. Aşağıdaki seçimler hem listeyi hem sesi etkiler."};
-            var values=new CheckBox{AutoSize=true,Text="Yüksek / düşük değer alarmları",Checked=mem.IncludeValues};
-            var comm=new CheckBox{AutoSize=true,Text="Haberleşme arızaları",Checked=mem.IncludeCommunication};
-            var other=new CheckBox{AutoSize=true,Text="Diğer OCCURRED / CLEARED olayları",Checked=mem.IncludeOther};
+            var info=new Label{AutoSize=false,Width=540,Height=90,Text="Öncelikli: klima santrali arıza/donma/alarm, elektrikli ısıtıcı alarm/timeout/arıza, ana tesis ve egzoz fanı alarmları. Filtre kirliliği ve IGK pompa kayıtları hariç. Aşağıdakiler ek (isteğe bağlı) gruplardır."};
+            var values=new CheckBox{AutoSize=true,Text="Diğer yüksek / düşük değer alarmları",Checked=mem.IncludeValues};
+            var comm=new CheckBox{AutoSize=true,Text="Diğer haberleşme arızaları",Checked=mem.IncludeCommunication};
+            var other=new CheckBox{AutoSize=true,Text="Diğer ekipman OCCURRED / CLEARED olayları",Checked=mem.IncludeOther};
             var review=new CheckBox{AutoSize=true,Text="Tanımlanamayan kayıtlar (inceleme uyarısı)",Checked=mem.ReviewSound};
-            var warning=new Label{AutoSize=false,Width=510,Height=64,ForeColor=Color.DarkOrange,Text="Gizlenen kayıtlar hafızada kalır; Tüm kayıtları göster ile incelenebilir. Bir kuralın kapatılması gerçek arızaları da gizleyebilir. Ana Trend alarm sistemi açık kalmalıdır."};
+            var warning=new Label{AutoSize=false,Width=540,Height=72,ForeColor=Color.DarkOrange,Text="Gizlenen kayıtlar hafızada kalır; Tüm kayıtları göster ile incelenebilir. Bir kuralın kapatılması gerçek arızaları da gizleyebilir. Ana Trend alarm sistemi açık kalmalıdır."};
             var buttons=new FlowLayoutPanel{AutoSize=true};
             var ok=new Button{Text="Kaydet",DialogResult=DialogResult.OK,AutoSize=true};var cancel=new Button{Text="Vazgeç",DialogResult=DialogResult.Cancel,AutoSize=true};
             buttons.Controls.AddRange(new Control[]{ok,cancel});panel.Controls.AddRange(new Control[]{info,values,comm,other,review,warning,buttons});f.Controls.Add(panel);f.AcceptButton=ok;f.CancelButton=cancel;
@@ -263,10 +263,10 @@ static class Program {
         string dir=Path.Combine(Path.GetTempPath(),"TrendAlarmSelfTest-"+Guid.NewGuid().ToString("N"));
         try{
             var t=new DateTime(2026,12,29,12,0,0);
-            var old=Sample("29 Aralık 2026 Salı 11:59:00","DEMO Klima Arıza","DIGIN ON OCCURRED");
-            var cleared=Sample("29 Aralık 2026 Salı 12:00:00","DEMO Klima Arıza","DIGIN ON CLEARED");
-            var again=Sample("29 Aralık 2026 Salı 12:01:00","DEMO Klima Arıza","DIGIN ON OCCURRED");
-            var next=Sample("29 Aralık 2026 Salı 12:02:00","DEMO Donma","DIGIN ON OCCURRED");
+            var old=Sample("29 Aralık 2026 Salı 11:59:00","KS-DEMO-01 Arıza","DIGIN ON OCCURRED");
+            var cleared=Sample("29 Aralık 2026 Salı 12:00:00","KS-DEMO-01 Arıza","DIGIN ON CLEARED");
+            var again=Sample("29 Aralık 2026 Salı 12:01:00","KS-DEMO-01 Arıza","DIGIN ON OCCURRED");
+            var next=Sample("29 Aralık 2026 Salı 12:02:00","KS-DEMO-02 Donma","DIGIN ON OCCURRED");
             var normal=Sample("29 Aralık 2026 Salı 12:03:00","DEMO Ölçüm","Automatic data recording OK");
             var com=Sample("29 Aralık 2026 Salı 12:04:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
             var com2=Sample("29 Aralık 2026 Salı 12:05:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
@@ -275,7 +275,8 @@ static class Program {
             Check(Rules.Apply(m,new List<EventRow>{cleared,old},t.AddMinutes(1)).Alerts.Count==0,"clear silence");
             Check(Rules.Apply(m,new List<EventRow>{again,cleared,old},t.AddMinutes(2)).Alerts.Count==0,"same day recurrence");
             var r=Rules.Apply(m,new List<EventRow>{normal,next,again,cleared,old},t.AddMinutes(3));Check(r.Alerts.Count==1&&r.Alerts[0].Category=="Donma","distinct fault");
-            Check(Rules.Apply(m,new List<EventRow>{com,normal,next,again,cleared,old},t.AddMinutes(4)).Alerts.Count==1,"communication");
+            m.IncludeCommunication=true;
+            Check(Rules.Apply(m,new List<EventRow>{com,normal,next,again,cleared,old},t.AddMinutes(4)).Alerts.Count==1,"opt-in communication");
             string file=Path.Combine(dir,"memory.json");Storage.Save(file,m);m=Storage.Load(file);
             Check(Rules.Apply(m,new List<EventRow>{com2,com,normal,next,again,cleared,old},t.AddMinutes(5)).Alerts.Count==0,"persistent duplicate");
             Check(Rules.Apply(m,new List<EventRow>{com2},t.AddMinutes(6)).Gap==false,"overlap");
@@ -287,21 +288,43 @@ static class Program {
             Rules.Apply(m2,new List<EventRow>{cleared,old},t.AddMinutes(1));
             Check(Rules.Apply(m2,new List<EventRow>{again,cleared,old},t.AddDays(1)).Alerts.Count==1,"next day occurrence");
             var m3=new Memory();Rules.Apply(m3,new List<EventRow>(),t);
-            var generic=Sample("29 Aralık 2026 Salı 12:07:00","DEMO Durum","DIGIN ON OCCURRED");
-            var heater=Sample("29 Aralık 2026 Salı 12:08:00","DEMO Elektrikli Isıtıcı","DIGIN ON OCCURRED");
-            var unknown=Sample("29 Aralık 2026 Salı 12:09:00","DEMO Bilgi","Status message");
-            var high=Sample("29 Aralık 2026 Salı 12:10:00","DEMO Seviye","HIGH VALUE OCCURRED");
-            var testRows=new List<EventRow>{high,unknown,heater,generic};
-            var important=Rules.Apply(m3,testRows,t.AddMinutes(10));
-            Check(important.Alerts.Count==2&&important.Alerts.Any(x=>x.Category=="Isıtıcı")&&important.Alerts.Any(x=>x.Category=="Yüksek değer"),"important filters and electric heaters");
-            Check(m3.Log.Count==4&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==2&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==4,"filtered records retained, all view");
-            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==2,"active filtered");
-            m3.IncludeValues=false;Check(!Rules.Important(m3,"Yüksek değer","No priority")&&Rules.Important(m3,"Yüksek değer","Critical"),"filter configuration and critical override");
+            var testRows=new List<EventRow>{
+                Sample("29 Aralık 2026 Salı 12:17:00","KS-DEMO-01 Filtre Kirlilik Arıza","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:16:00","KS-DEMO-01 IGK Pompa Arıza","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:15:00","KS-DEMO-02 IGK Çıkış Sıcaklığı","LOW VALUE OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:14:00","KS-DEMO-02 Emis Basıncı","LOW VALUE OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:13:00","KS-DEMO-03 Alarm","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:12:00","VAV EH-DEMO Timeout","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:11:00","DEMO ELK ISITICI Arıza","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:10:00","DEMO Elektrikli Isıtıcı Start Stop","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:09:00","EF-DEMO-01 Alarm","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:08:00","KZ-TM-DEMO Kazan Arıza","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:07:00","Ham Su Deposu","HIGH VALUE OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:06:00","BJ-TM-DEMO Alarm","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 12:05:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node"),
+                Sample("29 Aralık 2026 Salı 12:04:00","DEMO Durum","DIGIN ON OCCURRED")
+            };
+            var important=Rules.Apply(m3,testRows,t.AddMinutes(17));
+            Check(important.Alerts.Count==7,"focused alarm count: "+important.Alerts.Count);
+            Check(important.Alerts.Any(x=>Rules.FocusGroup(x.Module,x.Description)=="Elektrikli ısıtıcı"),"electric heater timeout and fault");
+            Check(important.Alerts.Any(x=>Rules.FocusGroup(x.Module,x.Description)=="Egzoz fanı"),"exhaust fan");
+            Check(m3.Log.Count==14&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==7&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==14,"filtered records retained, all view");
+            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==7,"active filtered");
+            Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 IGK Pompa Arıza","DIGIN ON OCCURRED"),"explicit pump exclusion");
+            foreach(string label in new[]{"CH-TM-DEMO Chiller Arıza","KULE-1 FAN-1 Arıza","GEN-01 Arıza","ABS CH-DEMO Alarm","HEX-TM-DEMO Alarm","AKT-1 Alarm","ACT-TM-DEMO Alarm","YANGIN HATTI BASINCI","KULLANIM SUYU DEPOSU","BJ-TM-DEMO Buhar Jen Alarm"}){
+                Check(Rules.FocusGroup(label,"HIGH VALUE OCCURRED")=="Ana tesis","main plant alias: "+label);
+            }
+            Check(Rules.FocusGroup("DEMO ELK ISITICI","TIMEOUT")=="Elektrikli ısıtıcı","unstructured explicit timeout");
+            Check(Rules.FocusGroup("KS-DEMO-01 Arıza","Automatic data recording OK")=="","fault named point routine not inferred");
+            Check(Rules.FocusGroup("KS-DEMO-01 Arıza Yok","DIGIN ON OCCURRED")=="","negative state");
+            m3.IncludeOther=true;Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 Filtre Arıza","DIGIN ON OCCURRED"),"filter exclusion even with opt-in");
+            m3.IncludeOther=false;m3.IncludeValues=true;
+            Check(Rules.Important(m3,"Yüksek değer","DEMO Ölçüm","HIGH VALUE OCCURRED"),"other value opt-in");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
-            Check(!read.IncludeValues&&read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");
-            var legacy=Storage.Deserialize<Memory>("{\"Version\":1,\"ReviewSound\":true}");Rules.EnsureFilters(legacy);
-            Check(legacy.IncludeValues&&legacy.IncludeCommunication&&!legacy.ReviewSound&&!legacy.IncludeOther,"legacy filter migration");
+            Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");
+            var legacy=Storage.Deserialize<Memory>("{\"Version\":1,\"FilterVersion\":1,\"IncludeValues\":true,\"IncludeCommunication\":true,\"ReviewSound\":true}");Rules.EnsureFilters(legacy);
+            Check(legacy.FilterVersion==2&&!legacy.IncludeValues&&!legacy.IncludeCommunication&&!legacy.ReviewSound&&!legacy.IncludeOther,"legacy filter migration");
             return 0;
         }catch(Exception ex){string path=Environment.GetEnvironmentVariable("TREND_TEST_LOG");if(!String.IsNullOrEmpty(path))File.WriteAllText(path,ex.ToString());return 2;}
         finally{try{Directory.Delete(dir,true);}catch{}}
