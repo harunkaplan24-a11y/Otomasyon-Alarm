@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.2.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -21,12 +21,12 @@ sealed class MainForm:Form {
     readonly CheckBox daily=new CheckBox{Text="Aynı gün tekrarını sustur",AutoSize=true},review=new CheckBox{Text="Tanımsız olaylarda inceleme sesi",AutoSize=true};
     readonly Label health=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",13,FontStyle.Bold),ForeColor=Color.SlateGray,Text="İzleme başlatılmadı."};
     readonly Label summary=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    readonly Label note=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,Text="Pilot • Gizli Incoming Alarms listesi varsa okumayı dener; güncellik kontrol edilir • %92 depo takibi ayrı."};
+    readonly Label note=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,Text="Pilot • Önce gerçek Incoming Alarms listesine bağlanır; aynı liste gizlenirse okumayı sürdürür • %92 depo takibi ayrı."};
     readonly DataGridView log=Grid(),active=Grid();
     readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Otomasyon Alarm - Trend 963",Visible=true};
     readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=350};
     Process worker;string reportPath;DateTime workerStart,next=DateTime.MaxValue,lastGood=DateTime.MinValue,lastChanged=DateTime.MinValue;
-    IntPtr target=IntPtr.Zero;bool monitoring,initializing,exit,hadFailure,staleSound;int fails;
+    IntPtr target=IntPtr.Zero,cachedList=IntPtr.Zero,cachedParent=IntPtr.Zero,cachedHeader=IntPtr.Zero;uint sourcePid;bool monitoring,initializing,exit,hadFailure,staleSound;int fails;
     readonly EventWaitHandle activateEvent;
     long scans,successfulReads;
     bool lastSourceHidden,hiddenFresh;
@@ -42,7 +42,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.1)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.2)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=7};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -78,7 +78,8 @@ sealed class MainForm:Form {
         foreach(var h in NativeReader.Windows())window.Items.Add(new WindowChoice{H=h});
         if(window.Items.Count==1)window.SelectedIndex=0;
         if(window.Items.Count>1)SetHealth("Birden fazla Trend alarm penceresi var. Tek kaynağı seçin.",Color.DarkOrange);
-        else if(window.Items.Count==0)SetHealth("Trend 963 alarm penceresi bulunamadı.",Color.DarkOrange);
+        else if(window.Items.Count==0)SetHealth("İlk bağlantı: Trend Incoming Alarms ekranını açın, sonra Pencereyi yenile.",Color.DarkOrange);
+        else SetHealth("Incoming Alarms seçildi. Okuyucu yönetici: "+(NativeReader.Elevated()?"evet":"hayır")+".",Color.SlateGray);
         start.Enabled=mem!=null&&window.Items.Count>0;stop.Enabled=false;
     }
     bool SaveSettings(){
@@ -97,7 +98,8 @@ sealed class MainForm:Form {
     void Begin(){
         var c=window.SelectedItem as WindowChoice;if(c==null){MessageBox.Show("Trend 963 penceresini seçin.");return;}
         if(mem==null)return;
-        target=c.H;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=0;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
+        target=c.H;sourcePid=NativeReader.WindowPid(target);if(sourcePid==0){RefreshWindows();return;}
+        cachedList=cachedParent=cachedHeader=IntPtr.Zero;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=0;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
         start.Enabled=refresh.Enabled=window.Enabled=false;stop.Enabled=true;
         SetHealth("İlk tam liste okunuyor…",Color.DarkOrange);
     }
@@ -108,12 +110,10 @@ sealed class MainForm:Form {
     void SetHealth(string value,Color color){health.Text=value;health.ForeColor=color;tray.Text="Otomasyon Alarm - "+(monitoring?"İzleme açık":"İzleme kapalı");}
     void StartWorker(){
         scans++;UpdateSummary();
-        if(!NativeReader.IsWindow(target)){
-            var wins=NativeReader.Windows();if(wins.Count==1)target=wins[0];else{Failed("Trend alarm penceresi kapanmış veya birden fazla pencere var.");return;}
-        }
         try{
             reportPath=Path.Combine(Path.GetTempPath(),"Trend963Alarm-"+Guid.NewGuid().ToString("N")+".json");
-            var pi=new ProcessStartInfo(Application.ExecutablePath,"--read "+target.ToInt64().ToString(CultureInfo.InvariantCulture)+" \""+reportPath+"\""){UseShellExecute=false,CreateNoWindow=true};
+            string args="--read "+target.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+cachedList.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+cachedParent.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+cachedHeader.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+sourcePid.ToString(CultureInfo.InvariantCulture)+" \""+reportPath+"\"";
+            var pi=new ProcessStartInfo(Application.ExecutablePath,args){UseShellExecute=false,CreateNoWindow=true};
             worker=Process.Start(pi);workerStart=DateTime.Now;
         }catch(Exception ex){ClearWorker();Failed(ex.Message);}
     }
@@ -127,8 +127,11 @@ sealed class MainForm:Form {
             catch(Exception ex){error="Okuma yanıtı geçersiz: "+ex.Message;}
         }else error="Liste okumada zaman aşımı.";
         ClearWorker();
-        if(snapshot==null||!String.IsNullOrEmpty(snapshot.Error)||snapshot.Rows==null||snapshot.Rows.Count!=snapshot.NativeCount){Failed(snapshot==null?error:snapshot.Error??"Eksik liste.");return;}
+        if(snapshot==null||!String.IsNullOrEmpty(snapshot.Error)||snapshot.Rows==null||snapshot.Rows.Count!=snapshot.NativeCount||snapshot.ListHandle==0||snapshot.ParentHandle==0||snapshot.HeaderHandle==0||snapshot.SourcePid!=sourcePid){Failed(snapshot==null?error:(!String.IsNullOrEmpty(snapshot.Error)?snapshot.Error:"Eksik veya doğrulanamayan liste."));return;}
         try{
+            bool rebound=cachedList.ToInt64()!=snapshot.ListHandle||cachedParent.ToInt64()!=snapshot.ParentHandle||cachedHeader.ToInt64()!=snapshot.HeaderHandle;
+            cachedList=new IntPtr(snapshot.ListHandle);cachedParent=new IntPtr(snapshot.ParentHandle);cachedHeader=new IntPtr(snapshot.HeaderHandle);
+            if(rebound){lastSourceHidden=false;hiddenFresh=false;}
             var now=DateTime.Now;var result=Rules.Apply(mem,snapshot.Rows,now);
             if((result.Baseline||result.Changed||result.NewCount>0)&&!SaveSettings())return;
             fails=0;hadFailure=false;lastGood=now;successfulReads++;
@@ -184,7 +187,7 @@ sealed class MainForm:Form {
     }
     void UpdateSummary(){
         if(mem==null)return;
-        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?(mem.LastRead??"—"):lastGood.ToString("HH:mm:ss"))+" | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>x.Active);
+        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?"Bu oturumda yok":lastGood.ToString("HH:mm:ss"))+" | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>x.Active);
     }
     void Render(){
         if(mem==null)return;
@@ -244,8 +247,8 @@ static class Program {
             Check(Rules.Apply(m,new List<EventRow>{com2},t.AddMinutes(6)).Gap==false,"overlap");
             var gap=Sample("29 Aralık 2026 Salı 12:06:00","DEMO Yeni","HIGH VALUE OCCURRED");
             Check(Rules.Apply(m,new List<EventRow>{gap},t.AddMinutes(7)).Gap,"gap");
-            var round=Storage.Deserialize<Snapshot>(Storage.Serialize(new Snapshot{Rows=new List<EventRow>{gap},NativeCount=1}));
-            Check(round.Rows[0].Id==gap.Id,"worker JSON");
+            var round=Storage.Deserialize<Snapshot>(Storage.Serialize(new Snapshot{Rows=new List<EventRow>{gap},NativeCount=1,ListHandle=123,ParentHandle=124,HeaderHandle=125,SourcePid=42}));
+            Check(round.Rows[0].Id==gap.Id&&round.ListHandle==123&&round.ParentHandle==124&&round.HeaderHandle==125&&round.SourcePid==42,"worker JSON and source binding");
             var m2=new Memory();Rules.Apply(m2,new List<EventRow>{old},t);
             Rules.Apply(m2,new List<EventRow>{cleared,old},t.AddMinutes(1));
             Check(Rules.Apply(m2,new List<EventRow>{again,cleared,old},t.AddDays(1)).Alerts.Count==1,"next day occurrence");
@@ -255,8 +258,15 @@ static class Program {
     }
     [STAThread] static int Main(string[] args){
         if(args.Length==1&&args[0]=="--self-test")return SelfTest();
-        if(args.Length==3&&args[0]=="--read"){
-            try{IntPtr h=new IntPtr(Int64.Parse(args[1],CultureInfo.InvariantCulture));var snap=NativeReader.Read(h);File.WriteAllText(args[2],Storage.Serialize(snap));return 0;}
+        if(args.Length==7&&args[0]=="--read"){
+            try{
+                var h=new IntPtr(Int64.Parse(args[1],CultureInfo.InvariantCulture));
+                var list=new IntPtr(Int64.Parse(args[2],CultureInfo.InvariantCulture));
+                var parent=new IntPtr(Int64.Parse(args[3],CultureInfo.InvariantCulture));
+                var header=new IntPtr(Int64.Parse(args[4],CultureInfo.InvariantCulture));
+                uint pid=UInt32.Parse(args[5],CultureInfo.InvariantCulture);
+                var snap=NativeReader.Read(h,list,parent,header,pid);File.WriteAllText(args[6],Storage.Serialize(snap));return 0;
+            }
             catch{return 1;}
         }
         bool unique;using(var mutex=new Mutex(true,"Local\\OtomasyonAlarm.Trend963.Pilot",out unique)){

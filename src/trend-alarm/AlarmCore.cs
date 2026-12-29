@@ -25,6 +25,10 @@ public sealed class Snapshot {
     public List<EventRow> Rows {get;set;}
     public int NativeCount {get;set;}
     public bool HiddenSource {get;set;}
+    public long ListHandle {get;set;}
+    public long ParentHandle {get;set;}
+    public long HeaderHandle {get;set;}
+    public uint SourcePid {get;set;}
     public string ReadAt {get;set;}
     public Snapshot(){Rows=new List<EventRow>();Error="";}
 }
