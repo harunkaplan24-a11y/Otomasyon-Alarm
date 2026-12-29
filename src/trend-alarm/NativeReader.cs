@@ -27,9 +27,18 @@ internal static class NativeReader {
     internal static string Title(IntPtr h){var b=new StringBuilder(500);GetWindowText(h,b,b.Capacity);return b.ToString();}
     static string Class(IntPtr h){var b=new StringBuilder(180);GetClassName(h,b,b.Capacity);return b.ToString();}
     static string Proc(IntPtr h){try{uint pid;GetWindowThreadProcessId(h,out pid);using(var p=Process.GetProcessById((int)pid))return p.ProcessName;}catch{return "";}}
-    static bool AlarmWindow(IntPtr h){return h!=IntPtr.Zero&&IsWindow(h)&&IsWindowVisible(h)&&Proc(h).Equals("s2",StringComparison.OrdinalIgnoreCase)&&Title(h).IndexOf("Alarm and Event Processing",StringComparison.OrdinalIgnoreCase)>=0;}
+    static bool TrendWindow(IntPtr h){return h!=IntPtr.Zero&&IsWindow(h)&&Proc(h).Equals("s2",StringComparison.OrdinalIgnoreCase);}
+    static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
+    static bool AlarmTitle(IntPtr h){return Title(h).IndexOf("Alarm and Event Processing",StringComparison.OrdinalIgnoreCase)>=0;}
     internal static List<IntPtr> Windows(){
-        var list=new List<IntPtr>();EnumWindows(delegate(IntPtr h,IntPtr p){if(AlarmWindow(h))list.Add(h);return list.Count<12;},IntPtr.Zero);return list;
+        // One entry per visible Trend process, even if its active page has a different title.
+        var list=new Dictionary<uint,IntPtr>();
+        EnumWindows(delegate(IntPtr h,IntPtr p){
+            if(!IsWindowVisible(h)||!TrendWindow(h)||String.IsNullOrWhiteSpace(Title(h)))return true;
+            uint id=Pid(h);if(id==0)return true;
+            IntPtr prior;if(!list.TryGetValue(id,out prior)||AlarmTitle(h)&&!AlarmTitle(prior))list[id]=h;
+            return list.Count<12;
+        },IntPtr.Zero);return list.Values.ToList();
     }
     static IntPtr Query(IntPtr h,uint msg){
         IntPtr result;if(SendMessageTimeout(h,msg,IntPtr.Zero,IntPtr.Zero,2,1000,out result)==IntPtr.Zero)throw new InvalidOperationException("Windows liste okuma hatası: "+Marshal.GetLastWin32Error()+". Yetkiyi ve Trend penceresini kontrol edin.");
@@ -65,22 +74,33 @@ internal static class NativeReader {
         return names.SequenceEqual(expected,StringComparer.OrdinalIgnoreCase);
     }
     static IntPtr FindList(IntPtr root){
-        if(!AlarmWindow(root))throw new InvalidOperationException("Trend 963 Alarm and Event Processing penceresi açık değil.");
-        var candidates=new List<IntPtr>();
-        EnumChildWindows(root,delegate(IntPtr h,IntPtr p){
-            if(IsWindowVisible(h)&&Class(h)=="SysListView32")candidates.Add(h);
-            return candidates.Count<20;
-        },IntPtr.Zero);
+        if(!TrendWindow(root))throw new InvalidOperationException("Trend 963 (s2) penceresi açık değil.");
+        uint process=Pid(root);
+        var roots=new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h,IntPtr p){if(Pid(h)==process)roots.Add(h);return roots.Count<80;},IntPtr.Zero);
+        // The already licensed Incoming Alarms control may be hidden when a different Trend page is selected.
+        // Read only the existing matching control; do not open, force, modify or activate any Trend page.
+        var candidates=new Dictionary<IntPtr,IntPtr>();
+        foreach(var top in roots){
+            EnumChildWindows(top,delegate(IntPtr h,IntPtr p){
+                if(Pid(h)==process&&Class(h)=="SysListView32"&&!candidates.ContainsKey(h))candidates.Add(h,top);
+                return candidates.Count<80;
+            },IntPtr.Zero);
+            if(candidates.Count>=80)break;
+        }
         var ok=new List<IntPtr>();string lastError="";
-        foreach(IntPtr h in candidates){
+        foreach(var pair in candidates){
+            IntPtr h=pair.Key;
             try{
                 IntPtr header=Query(h,0x101f);
                 if(header==IntPtr.Zero||!IsChild(h,header)||Class(header)!="SysHeader32"||Query(header,0x1200).ToInt64()!=7)continue;
-                if(ParentIsIncoming(h,root)||HeadersAreIncoming(header))ok.Add(h);
+                if(ParentIsIncoming(h,pair.Value)||HeadersAreIncoming(header))ok.Add(h);
             }catch(Exception ex){lastError=ex.Message;}
         }
-        if(ok.Count!=1)throw new InvalidOperationException(lastError.Length>0?lastError:"Incoming Alarms listesi kesin olarak bulunamadı. Trend'de Incoming Alarms sekmesini açık bırakın.");
-        return ok[0];
+        if(ok.Count==1)return ok[0];
+        // Multiple matching controls: only use the unique visible one; never guess among hidden controls.
+        var visible=ok.Where(IsWindowVisible).ToList();if(visible.Count==1)return visible[0];
+        throw new InvalidOperationException(lastError.Length>0?lastError:"Incoming Alarms bileşeni bulunamadı veya birden fazla aday var. Gizli liste Trend tarafından sunulmuyor olabilir.");
     }
     static IAccessible Accessible(IntPtr h){
         Guid iid=new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
@@ -126,8 +146,8 @@ internal static class NativeReader {
                     if(Query(h,0x1004).ToInt64()!=count)throw new InvalidOperationException("Okuma sırasında liste değişti.");
                     var second=Once(h,count);
                     if(Query(h,0x1004).ToInt64()!=count||!Same(first,second))throw new InvalidOperationException("Okuma sırasında yeni alarm geldi; tekrar okunmalı.");
-                    if(!IsWindow(h)||!IsWindowVisible(h)||!AlarmWindow(root))throw new InvalidOperationException("Kaynak pencere değişti.");
-                    s.Rows=second;s.NativeCount=count;s.ReadAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");return s;
+                    if(!IsWindow(h)||!TrendWindow(root)||Pid(h)!=Pid(root))throw new InvalidOperationException("Kaynak pencere değişti.");
+                    s.Rows=second;s.NativeCount=count;s.HiddenSource=!IsWindowVisible(h);s.ReadAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");return s;
                 }catch(Exception ex){error=ex;Thread.Sleep(150);}
             }
             throw error??new InvalidOperationException("Liste okunamadı.");

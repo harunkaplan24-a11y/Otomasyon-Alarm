@@ -42,5 +42,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "trend963-alarm-pilot-$env:GITHUB_RUN_NUMBER"
-          gh release create $tag dist/Trend963Alarm.exe Trend963Alarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Trend 963 Merkezi Alarm Pilot 0.5 ($env:GITHUB_RUN_NUMBER)" --notes "Salt okunur merkezi alarm izleme. Kalici JSON hafizasi ve sesli yerel uyari. Canli saha ve BT onayi gerekli; asli alarm sisteminin yerine gecmez." --prerelease
+          gh release create $tag dist/Trend963Alarm.exe Trend963Alarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Trend 963 Merkezi Alarm Pilot 0.5.1 ($env:GITHUB_RUN_NUMBER)" --notes "Salt okunur merkezi alarm izleme. Kalici JSON hafizasi, sesli yerel uyari, gorev cubugu geri acma ve gizli liste denemesi. Canli saha ve BT onayi gerekli; asli alarm sisteminin yerine gecmez." --prerelease
           if ($LASTEXITCODE -ne 0) { throw "Release failed" }

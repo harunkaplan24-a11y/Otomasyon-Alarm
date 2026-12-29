@@ -1,14 +1,14 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.1)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
 ## İlk kullanım
 
 1. Kurumun BT yetkilisi kaynak kodunu ve EXE'yi inceleyip kullanım onayı vermelidir. Trend yönetici yetkisiyle çalışıyorsa BT'nin onayladığı eşdeğer yetkiyle başlatın; güvenlik ayarlarını değiştirmeyin. Otomatik yükseltme veya kurulum yoktur.
-2. Trend 963'te Incoming Alarms sekmesini açık bırakın. Başka pencere önünüzde olabilir. Trend kapatılır, sekme değiştirilir veya listesi okunamazsa izleme hatası oluşur. Küçültülmüş, kilitli veya uzak masaüstü bağlantısı kopmuş durumda çalışması henüz doğrulanmamıştır.
+2. İlk doğrulamada Trend 963'te Incoming Alarms sekmesini açın ve izlemeyi başlatın. Başka bir Trend sayfasına geçtiğinizde 0.5.1 mevcut Incoming Alarms liste bileşenini gizli olarak bulup okumayı dener; bunun canlı güncelliği ancak yeni kayıt alındığında doğrulanır. Gizli bileşen yoksa veya güncellenmiyorsa uyarı gösterilir. Lisans yükseltmesi isteyen Database Properties özelliğine bağlanılmaz; lisans kısıtlaması aşılmaz. Küçültülmüş, kilitli veya uzak masaüstü bağlantısı kopmuş Trend uygulamasında çalışma henüz doğrulanmamıştır.
 3. Trend963Alarm.exe'yi açın; doğru Alarm and Event Processing penceresini seçin. Sesi dene ile Windows sesinin duyulduğunu doğrulayın. İsterseniz ekipman uyarısı için WAV seçin.
 4. İzlemeyi başlat düğmesine basın. İlk tam liste sessizce hafızaya alınır. Sonraki yeni kayıtlar izlenir. Her tam okuma arasında yaklaşık 5 saniye beklenir; okuma süresi eklenir. Liste iki kez tutarlı biçimde okunamazsa kısmi kayıtlar işlenmez.
-5. Yeni alarmda yerel Windows sesi, tepsi bildirimi ve dikkat penceresi gösterilir; aynı taramada birden çok yeni olay varsa tek bir ses ve uyarı grubuyla birlikte geçmişe ayrı ayrı yazılır. Uygulamayı küçültmek veya X ile kapatmak izlemeyi tepsiye gizler; tepsi menüsünden gerçekten çıkılabilir. Bilgisayar kapanınca izleme durur; yeniden açıldığında programı yeniden başlatın. Kalıcı hafıza aynı Windows kullanıcı hesabında korunur.
+5. Yeni alarmda yerel Windows sesi, tepsi bildirimi ve dikkat penceresi gösterilir; aynı taramada birden çok yeni olay varsa tek bir ses ve uyarı grubuyla birlikte geçmişe ayrı ayrı yazılır. Uygulamayı küçültmek veya izleme sırasında X'e basmak normal görev çubuğuna küçültür; görev çubuğundan, tepsi simgesinden ya da EXE'yi yeniden açarak pencereyi geri getirebilirsiniz. Tepsi menüsünden gerçekten çıkılabilir. Bilgisayar kapanınca izleme durur; yeniden açıldığında programı yeniden başlatın. Kalıcı hafıza aynı Windows kullanıcı hesabında korunur.
 6. Gerçek arıza üretmeyin veya kontrolör ayarını değiştirmeyin. Yetkili personelle olağan yeni kayıtları ve Trend listesiyle eşleşmesini gözleyin; bağlantı/izleme hatalarını da test ortamında doğrulayın.
 
 ## Alarm kuralları
@@ -23,3 +23,7 @@ Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Pr
 ## Hafıza / veri koruma
 
 Hafıza aynı Windows kullanıcısının %LOCALAPPDATA%\OtomasyonAlarm\Trend963\memory.json dosyasında tutulur. Atomik güncelleme, bir önceki .bak yedeği, maksimum 1000 olaylık görünür geçmiş, 3 günlük/20 bin kayıtlık yinelenen olay havuzu ve devam eden bilinen alarm durumu bulunur. Bozuk hafıza otomatik silinmez. Kayıp erişim sırasında alarmlar kaçabilir; ilk açılışta son 100 kayıt öncesindeki aktif arızalar bilinmez. Hiçbir veri internete aktarılmaz. İzinler değiştirilmez; kaynak uygulamaya kontrol, tıklama, onay, bellek yazma ve SQL işlemi yapılmaz.
+
+## 0.5.1
+
+Normal küçültme görev çubuğunu korur. Tekil uygulama yeniden başlatıldığında mevcut pencereyi açmayı dener. Tarama ve başarılı okuma sayaçları görünür. Trend başka sayfadaysa aynı s2 sürecinde daha önce sunulan Incoming Alarms kontrolü, tam başlık/üst bileşen doğrulamasıyla aranır. Gizli liste ilk kez bulunduğunda güncellik belirsiz gösterilir; sonraki gizli okumalarda kayıt değişikliği görülürse doğrulanır, 60 saniye değişiklik yoksa yeniden uyarı verilir. Gizli liste davranışı canlı sahada henüz test edilmemiştir.
