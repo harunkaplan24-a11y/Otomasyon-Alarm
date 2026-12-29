@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.2)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.3)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -16,7 +16,7 @@ Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Pr
 - OCCURRED, CLEARED: Kaynak (site/LAN/kontrolör/ekipman), açıklama türü ve olay zamanı ayrı tutulur. İlk 100 kayıt sessizce başlangıç hafızası olur. OCCURRED ilk kez görülürse ses + bildirim; devam eden alarmda ses yok. CLEARED yalnız eşleşen durumu kapatır. Listeden düşme veya ekranın kapanması düzelme kabul edilmez.
 - Aynı gün tekrarını sustur varsayılan açık (kullanıcı isteği). Aynı olay düzelip yeniden oluşsa bile gün içinde ikinci ses çalmaz; geçmişe yazılır. Sonraki gün gerçek yeni oluşum uyarı verir. Devam eden alarm gece yarısında yeniden çalmaz. Kritik olayların tekrarlarını kaçırmamak için bu seçeneği kapatmayı değerlendirin.
 - Haberleşme sorunu ayrı ses ile bildirilebilir; tekrarlayan aynı iletişim mesajı tekrar ötmez. Haberleşme kapanışı kaynakta açıkça eşleşmedikçe otomatik düzelme varsayılmaz.
-- Automatic data recording OK ve Scheduler command completed rutin olarak sessizdir. Diğer tanınmayan kayıtlar “İncelenecek olay” olarak gösterilir; varsayılan inceleme sesi açık, aynı gün aynı tanımsız mesaj tekrar ötmez. Bu kayıtlar arıza olarak kesin sınıflandırılmaz.
+- Automatic data recording OK ve Scheduler command completed rutin olarak sessizdir. Diğer tanınmayan kayıtlar “İncelenecek olay” olarak gösterilir; 0.5.3 itibarıyla varsayılan inceleme sesi kapalı, aynı gün aynı tanımsız mesaj tekrar ötmez. Bu kayıtlar arıza olarak kesin sınıflandırılmaz.
 - Kaynak iki kez okunamazsa ayrı uyarı; önceki ve yeni 100'lük liste arasında hiç ortak kayıt yoksa kayıt boşluğu uyarısı; 5 dakika yeni liste kaydı yoksa kontrol uyarısı. Bu son ikisi tek başına arıza veya donma kanıtı değildir.
 - Kaynakta yapılandırılmamış ekipman değerleri okunmaz. Yüzde 92 su deposu ölçümü, Trend bu eşikte alarm oluşturmuyorsa bu programca hesaplanmaz; ayrı şema takip uygulaması gerekir.
 
@@ -31,3 +31,9 @@ Normal küçültme görev çubuğunu korur. Tekil uygulama yeniden başlatıldı
 ## 0.5.2
 
 İlk bağlantı yalnız görünür gerçek Alarm and Event Processing penceresinden yapılır. Genel alarm balonu veya ilgisiz Trend listeleri kaynak seçilemez. Başarılı, çift doğrulamalı okumadan sonra liste, üst bileşen, başlık ve süreç kimliği saklanır; sayfa gizlenirse aynı listeye erişilir. Liste kaldırılırsa arka plan izleme kesildiği açıkça belirtilir; yalnız gerçek alarm ekranı yeniden açıldığında aynı süreçte yeni bağlantı denenir. Okuyucunun yönetici durumu ayrıca gösterilir; erişim denetimleri değiştirilmez. Bu tasarım Trend'in gizli listeyi bellekte tutması ve güncellemesi koşuluna bağlıdır. Tam bağımsız takip ancak yetkili ve desteklenen bir veri akışı varsa sağlanabilir. Saha testinde doğrulanana dek yardımcı program asli alarm sisteminin yerine kullanılamaz.
+
+## 0.5.3 — Önem filtreleri ve ses
+
+Varsayılan önemli olaylar: arıza, donma, güvenlik, ısıtıcı, haberleşme, yüksek/düşük değer ve açıkça kritik/yüksek/acil öncelikli kayıtlar. Diğer OCCURRED/CLEARED ve tanımlanamayan olaylar varsayılan sessiz ve ana listede gizlidir; Önem filtreleri ile açılabilir. Aynı devam eden olayların tekrarları ana görünümde gizlenir, Tüm kayıtları göster seçeneği filtreyi yalnız görünümde kaldırır (ses tercihlerini değiştirmez). Rutini okuma ve yinelenme kontrolü sürer, önceki hafıza silinmez. Özellikle sahadaki adlandırmalar farklıysa filtrelerin kapsamını yetkili personel doğrulamalıdır; ana Trend alarm sistemi her zaman korunmalıdır.
+
+Seçilen WAV dosyası yerel hafıza klasörüne kopyalanır, adı ekranda gösterilir ve tüm önemli ekipman uyarılarında aynı ses kullanılır. Sesi dene aynı oynatma yolunu kullanır. İzleme kesintisi ayrı Windows sistem sesiyle bildirilir. WAV okunamıyorsa açık durum mesajı ve Windows varsayılan alarm sesi kullanılır; MP3 desteklenmez. NativeReader ve arka plan bağlantısı önceki sürümden değişmemiştir.

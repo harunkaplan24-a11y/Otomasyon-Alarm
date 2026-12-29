@@ -39,6 +39,7 @@ public sealed class Incident {
     public string Controller {get;set;}
     public string Description {get;set;}
     public string LastTime {get;set;}
+    public string Priority {get;set;}
     public string Category {get;set;}
     public long LastSeen {get;set;}
 }
@@ -47,6 +48,7 @@ public sealed class Entry {
     public string Module {get;set;}
     public string Description {get;set;}
     public string Controller {get;set;}
+    public string Priority {get;set;}
     public string Category {get;set;}
     public string Result {get;set;}
 }
@@ -55,6 +57,11 @@ public sealed class Memory {
     public bool Initialized {get;set;}
     public bool DailyQuiet {get;set;}
     public bool ReviewSound {get;set;}
+    public int FilterVersion {get;set;}
+    public bool IncludeValues {get;set;}
+    public bool IncludeCommunication {get;set;}
+    public bool IncludeOther {get;set;}
+    public string SoundName {get;set;}
     public Dictionary<string,long> Seen {get;set;}
     public Dictionary<string,Incident> Incidents {get;set;}
     public List<string> LastSnapshot {get;set;}
@@ -62,7 +69,7 @@ public sealed class Memory {
     public string LastRead {get;set;}
     public string LastNew {get;set;}
     public string SoundPath {get;set;}
-    public Memory(){Version=1;DailyQuiet=true;ReviewSound=true;Seen=new Dictionary<string,long>();Incidents=new Dictionary<string,Incident>();LastSnapshot=new List<string>();Log=new List<Entry>();}
+    public Memory(){Version=1;DailyQuiet=true;Seen=new Dictionary<string,long>();Incidents=new Dictionary<string,Incident>();LastSnapshot=new List<string>();Log=new List<Entry>();}
 }
 public sealed class Result {
     public bool Baseline, Gap, Changed;
@@ -107,9 +114,47 @@ internal static class Rules {
         if(Regex.IsMatch(d,@"\b(DEAF ETHERNET NODE|COMMUNICATION (FAILURE|FAULT|ERROR|LOST)|NETWORK (FAILURE|FAULT|ERROR)|HABERLESME (HATASI|ARIZASI|KESILDI))\b"))return "Haberleşme";
         if(Regex.IsMatch(m+" "+d,@"\b(DONMA|FROST|FREEZE|FREEZING|ANTIFROST|FREEZESTAT|DONMA TERMOSTATI)\b"))return "Donma";
         if(Regex.IsMatch(m+" "+d,@"\b(ARIZA|ARIZASI|FAULT|FAILURE|TRIP)\b"))return "Arıza";
+        if(Regex.IsMatch(m+" "+d,@"\b(YANGIN|DUMAN|FIRE|SMOKE|FLOOD|SU BASKINI|GAZ KACAGI|GAS LEAK|ACIL DURUM|EMERGENCY)\b"))return "Güvenlik";
+        if(Regex.IsMatch(m+" "+d,@"\b(ISITICI|HEATER|HEATERS|ELEKTRIKLI ISITMA|ELECTRIC(AL)? HEATING)\b"))return "Isıtıcı";
         if(d.Contains("HIGH VALUE"))return "Yüksek değer";
         if(d.Contains("LOW VALUE"))return "Düşük değer";
         return "Alarm";
+    }
+    public static void EnsureFilters(Memory mem){
+        if(mem.FilterVersion!=0)return;
+        // Migrate existing memory without removing any historical or active records.
+        mem.IncludeValues=true;mem.IncludeCommunication=true;mem.IncludeOther=false;
+        mem.ReviewSound=false;mem.FilterVersion=1;
+        // Old versions classified some heater/safety events as generic alarms.
+        foreach(var e in mem.Log.Where(x=>x.Category=="Alarm")){
+            string category=Category(new EventRow{Module=e.Module,Description=e.Description});
+            if(category=="Isıtıcı"||category=="Güvenlik")e.Category=category;
+        }
+        foreach(var i in mem.Incidents.Values.Where(x=>x.Category=="Alarm")){
+            string category=Category(new EventRow{Module=i.Module,Description=i.Description});
+            if(category=="Isıtıcı"||category=="Güvenlik")i.Category=category;
+        }
+    }
+    public static bool PriorityImportant(string priority){
+        string p=Plain(priority);
+        return Regex.IsMatch(p,@"^(CRITICAL|HIGH|HIGH PRIORITY|URGENT|EMERGENCY|KRITIK|YUKSEK|ACIL|KRITIK ONCELIK|YUKSEK ONCELIK)$");
+    }
+    public static bool Important(Memory mem,string cat,string priority){
+        if(cat=="Veri boşluğu")return true;
+        if(PriorityImportant(priority))return true;
+        switch(cat){
+            case "Arıza":case "Donma":case "Güvenlik":case "Isıtıcı":return true;
+            case "Yüksek değer":case "Düşük değer":return mem.IncludeValues;
+            case "Haberleşme":return mem.IncludeCommunication;
+            case "İncelenecek olay":return mem.ReviewSound;
+            default:return mem.IncludeOther;
+        }
+    }
+    public static bool Visible(Memory mem,Entry e,bool all){
+        return all||(Important(mem,e.Category,e.Priority)&&e.Result!="Devam ediyor — sessiz");
+    }
+    public static bool Visible(Memory mem,Incident i,bool all){
+        return i.Active&&(all||Important(mem,i.Category,i.Priority));
     }
     public static string Kind(EventRow row){
         string d=Plain(row.Description);
@@ -126,6 +171,7 @@ internal static class Rules {
     }
     public static string Day(DateTime now){return now.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);}
     public static Result Apply(Memory mem,List<EventRow> rows,DateTime now){
+        EnsureFilters(mem);
         var result=new Result();
         var ids=rows.Select(x=>x.Id).ToList();
         var previous=new HashSet<string>(mem.LastSnapshot);
@@ -143,20 +189,20 @@ internal static class Rules {
             mem.Seen[id]=now.Ticks;result.NewCount++;
             string kind=Kind(row),cat=Category(row);
             if(kind=="routine")continue;
-            var entry=new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat};
+            var entry=new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat,Priority=row.Priority};
             if(kind=="review"){
                 entry.Category="İncelenecek olay";entry.Result=result.Baseline?"Başlangıç kaydı":"İncele";
                 string reviewKey="review:"+Key(row);Incident item;
                 if(!mem.Incidents.TryGetValue(reviewKey,out item)){item=new Incident();mem.Incidents[reviewKey]=item;}
-                item.LastSeen=now.Ticks;item.Module=row.Module;item.Controller=row.Controller;item.Description=row.Description;item.Category=entry.Category;item.LastTime=row.Time;
+                item.LastSeen=now.Ticks;item.Module=row.Module;item.Controller=row.Controller;item.Description=row.Description;item.Category=entry.Category;item.Priority=row.Priority;item.LastTime=row.Time;
                 if(result.Baseline){DateTime t;if(TimeOf(row.Time,out t)&&Day(t)==today)item.LastAudibleDay=today;}
-                else if(mem.ReviewSound&&item.LastAudibleDay!=today){item.LastAudibleDay=today;entry.Result="İnceleme uyarısı";result.Alerts.Add(entry);}
+                else if(Important(mem,entry.Category,entry.Priority)&&item.LastAudibleDay!=today){item.LastAudibleDay=today;entry.Result="İnceleme uyarısı";result.Alerts.Add(entry);}
             }else{
                 string key=Key(row);Incident incident;
                 if(!mem.Incidents.TryGetValue(key,out incident)){
                     incident=new Incident();mem.Incidents[key]=incident;
                 }
-                incident.Module=row.Module;incident.Controller=row.Controller;incident.Description=row.Description;incident.Category=cat;incident.LastTime=row.Time;incident.LastSeen=now.Ticks;
+                incident.Module=row.Module;incident.Controller=row.Controller;incident.Description=row.Description;incident.Category=cat;incident.Priority=row.Priority;incident.LastTime=row.Time;incident.LastSeen=now.Ticks;
                 if(kind=="clear"){
                     incident.Active=false;
                     entry.Result="Düzeldi (CLEARED)";
@@ -167,6 +213,7 @@ internal static class Rules {
                         if(TimeOf(row.Time,out t)&&Day(t)==today)incident.LastAudibleDay=today;
                         entry.Result="Başlangıç — sessiz";
                     }else if(wasActive)entry.Result="Devam ediyor — sessiz";
+                    else if(!Important(mem,cat,row.Priority))entry.Result="Önem filtresi — sessiz";
                     else if(mem.DailyQuiet&&incident.LastAudibleDay==today)entry.Result="Bugün bildirildi — sessiz";
                     else{
                         incident.LastAudibleDay=today;entry.Result=result.Gap?"Uyarı (izleme boşluğu)":"Yeni alarm";
@@ -200,11 +247,11 @@ internal static class Storage {
     public static Memory Load(string file){
         if(!File.Exists(file)){
             if(File.Exists(file+".bak"))throw new IOException("Hafıza dosyası yok, ancak yedek var. Yetkili kişi dosyayı kontrol etmeli.");
-            return new Memory();
+            var fresh=new Memory();Rules.EnsureFilters(fresh);return fresh;
         }
         var m=Deserialize<Memory>(File.ReadAllText(file,Encoding.UTF8));
         if(m==null||m.Version!=1||m.Seen==null||m.Incidents==null||m.LastSnapshot==null||m.Log==null)throw new IOException("Alarm hafızası geçersiz; otomatik sıfırlanmadı.");
-        return m;
+        Rules.EnsureFilters(m);return m;
     }
     public static void Save(string file,Memory mem){
         Directory.CreateDirectory(Path.GetDirectoryName(file));string tmp=file+".tmp";

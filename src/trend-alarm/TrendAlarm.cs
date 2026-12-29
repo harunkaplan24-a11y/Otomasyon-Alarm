@@ -10,15 +10,15 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.3.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
     readonly string stateFile=Path.Combine(folder,"memory.json");
     Memory mem;
     readonly ComboBox window=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
-    readonly Button start=new Button{Text="İzlemeyi başlat",AutoSize=true},stop=new Button{Text="Durdur",AutoSize=true},refresh=new Button{Text="Pencereyi yenile",AutoSize=true},soundTest=new Button{Text="Sesi dene",AutoSize=true},soundPick=new Button{Text="WAV ses seç",AutoSize=true},soundDefault=new Button{Text="Varsayılan ses",AutoSize=true},openFolder=new Button{Text="Hafıza klasörü",AutoSize=true};
-    readonly CheckBox daily=new CheckBox{Text="Aynı gün tekrarını sustur",AutoSize=true},review=new CheckBox{Text="Tanımsız olaylarda inceleme sesi",AutoSize=true};
+    readonly Button start=new Button{Text="İzlemeyi başlat",AutoSize=true},stop=new Button{Text="Durdur",AutoSize=true},refresh=new Button{Text="Pencereyi yenile",AutoSize=true},soundTest=new Button{Text="Sesi dene",AutoSize=true},soundPick=new Button{Text="WAV ses seç",AutoSize=true},soundDefault=new Button{Text="Varsayılan ses",AutoSize=true},openFolder=new Button{Text="Hafıza klasörü",AutoSize=true},filterSettings=new Button{Text="Önem filtreleri",AutoSize=true};
+    readonly CheckBox daily=new CheckBox{Text="Aynı gün tekrarını sustur",AutoSize=true},showAll=new CheckBox{Text="Tüm kayıtları göster",AutoSize=true};
     readonly Label health=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",13,FontStyle.Bold),ForeColor=Color.SlateGray,Text="İzleme başlatılmadı."};
     readonly Label summary=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label note=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,Text="Pilot • Önce gerçek Incoming Alarms listesine bağlanır; aynı liste gizlenirse okumayı sürdürür • %92 depo takibi ayrı."};
@@ -42,14 +42,14 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.2)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.3)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=7};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));for(int i=0;i<3;i++)top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.Controls.Add(window,0,0);top.Controls.Add(refresh,1,0);top.Controls.Add(start,2,0);top.Controls.Add(stop,3,0);
         var settings=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoScroll=true};
-        settings.Controls.AddRange(new Control[]{soundTest,soundPick,soundDefault,openFolder,daily,review});
+        settings.Controls.AddRange(new Control[]{soundTest,soundPick,soundDefault,openFolder,filterSettings,daily,showAll});
         var tabs=new TabControl{Dock=DockStyle.Fill};var t1=new TabPage("Alarm geçmişi");var t2=new TabPage("Bilinen devam eden alarmlar");
         t1.Controls.Add(log);t2.Controls.Add(active);tabs.TabPages.AddRange(new[]{t1,t2});
         var title=new Label{Text="Merkezi alarm izleme",Font=new Font("Segoe UI",20,FontStyle.Bold),Dock=DockStyle.Fill};
@@ -57,8 +57,8 @@ sealed class MainForm:Form {
         var menu=new ContextMenuStrip();menu.Items.Add("İzleme ekranını aç",null,delegate{ShowPanel();});menu.Items.Add("Gerçekten çıkış yap",null,delegate{exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{ShowPanel();};tray.MouseClick+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left)ShowPanel();};
         tray.BalloonTipClicked+=delegate{ShowPanel();};
         start.Click+=delegate{Begin();};stop.Click+=delegate{Halt("İzleme durduruldu.",false);};refresh.Click+=delegate{RefreshWindows();};soundTest.Click+=delegate{Play("Alarm");};
-        soundPick.Click+=delegate{PickSound();};soundDefault.Click+=delegate{if(mem==null)return;mem.SoundPath="";SaveSettings();};openFolder.Click+=delegate{try{Directory.CreateDirectory(folder);Process.Start("explorer.exe",folder);}catch(Exception ex){MessageBox.Show(ex.Message);}};
-        daily.CheckedChanged+=delegate{if(!initializing&&mem!=null){mem.DailyQuiet=daily.Checked;SaveSettings();}};review.CheckedChanged+=delegate{if(!initializing&&mem!=null){mem.ReviewSound=review.Checked;SaveSettings();}};
+        soundPick.Click+=delegate{PickSound();};soundDefault.Click+=delegate{if(mem==null)return;mem.SoundPath="";mem.SoundName="";if(SaveSettings()){UpdateNote();Play("Alarm");}};openFolder.Click+=delegate{try{Directory.CreateDirectory(folder);Process.Start("explorer.exe",folder);}catch(Exception ex){MessageBox.Show(ex.Message);}};
+        daily.CheckedChanged+=delegate{if(!initializing&&mem!=null){mem.DailyQuiet=daily.Checked;SaveSettings();}};showAll.CheckedChanged+=delegate{Render();};filterSettings.Click+=delegate{EditFilters();};
         tick.Tick+=delegate{if(activateEvent.WaitOne(0))ShowPanel();Poll();};FormClosing+=OnClose;
         Shown+=delegate{LoadMemory();RefreshWindows();tick.Start();};
         stop.Enabled=false;
@@ -69,7 +69,7 @@ sealed class MainForm:Form {
         monitoring=false;tick.Stop();ClearWorker();tray.Visible=false;tray.Dispose();if(popup!=null&&!popup.IsDisposed)popup.Close();if(player!=null)player.Dispose();
     }
     void LoadMemory(){
-        try{mem=Storage.Load(stateFile);initializing=true;daily.Checked=mem.DailyQuiet;review.Checked=mem.ReviewSound;initializing=false;Render();}
+        try{mem=Storage.Load(stateFile);initializing=true;daily.Checked=mem.DailyQuiet;initializing=false;UpdateNote();Render();}
         catch(Exception ex){mem=null;SetHealth("Hafıza okunamadı: "+ex.Message,Color.Firebrick);start.Enabled=false;MessageBox.Show("İzleme başlamadı. Hafıza otomatik silinmedi. "+ex.Message,"Hafıza hatası",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
     void RefreshWindows(){
@@ -86,12 +86,43 @@ sealed class MainForm:Form {
         try{Storage.Save(stateFile,mem);return true;}
         catch(Exception ex){Halt("Hafıza yazılamadı — izleme durdu: "+ex.Message,true);mem=null;start.Enabled=false;return false;}
     }
+    void UpdateNote(string error=null){
+        if(mem==null)return;
+        string sound=String.IsNullOrWhiteSpace(mem.SoundPath)?"Windows varsayılanı":(String.IsNullOrWhiteSpace(mem.SoundName)?Path.GetFileName(mem.SoundPath):mem.SoundName);
+        note.Text=error??("Ses: "+sound+" • Önem filtresi aktif • İzleme kesilmesi ayrı sistem sesi • %92 depo takibi ayrı");
+        note.ForeColor=error==null?Color.DimGray:Color.Firebrick;
+    }
+    void EditFilters(){
+        if(mem==null)return;
+        using(var f=new Form{Text="Önemli alarm filtreleri",Size=new Size(590,380),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=Font,ShowInTaskbar=false}){
+            var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(18),AutoScroll=true};
+            var info=new Label{AutoSize=false,Width=510,Height=62,Text="Arıza, donma, güvenlik, ısıtıcı ve açıkça kritik öncelikli olaylar her zaman önemli kabul edilir. Aşağıdaki seçimler hem listeyi hem sesi etkiler."};
+            var values=new CheckBox{AutoSize=true,Text="Yüksek / düşük değer alarmları",Checked=mem.IncludeValues};
+            var comm=new CheckBox{AutoSize=true,Text="Haberleşme arızaları",Checked=mem.IncludeCommunication};
+            var other=new CheckBox{AutoSize=true,Text="Diğer OCCURRED / CLEARED olayları",Checked=mem.IncludeOther};
+            var review=new CheckBox{AutoSize=true,Text="Tanımlanamayan kayıtlar (inceleme uyarısı)",Checked=mem.ReviewSound};
+            var warning=new Label{AutoSize=false,Width=510,Height=64,ForeColor=Color.DarkOrange,Text="Gizlenen kayıtlar hafızada kalır; Tüm kayıtları göster ile incelenebilir. Bir kuralın kapatılması gerçek arızaları da gizleyebilir. Ana Trend alarm sistemi açık kalmalıdır."};
+            var buttons=new FlowLayoutPanel{AutoSize=true};
+            var ok=new Button{Text="Kaydet",DialogResult=DialogResult.OK,AutoSize=true};var cancel=new Button{Text="Vazgeç",DialogResult=DialogResult.Cancel,AutoSize=true};
+            buttons.Controls.AddRange(new Control[]{ok,cancel});panel.Controls.AddRange(new Control[]{info,values,comm,other,review,warning,buttons});f.Controls.Add(panel);f.AcceptButton=ok;f.CancelButton=cancel;
+            if(f.ShowDialog(this)==DialogResult.OK&&mem!=null){mem.IncludeValues=values.Checked;mem.IncludeCommunication=comm.Checked;mem.IncludeOther=other.Checked;mem.ReviewSound=review.Checked;if(SaveSettings())Render();}
+        }
+    }
     void PickSound(){
         if(mem==null)return;
         using(var d=new OpenFileDialog{Filter="WAV ses (*.wav)|*.wav",Title="Ekipman alarm sesi"}){
-            if(d.ShowDialog(this)==DialogResult.OK){
-                try{using(var test=new SoundPlayer(d.FileName)){test.LoadTimeout=3000;test.Load();}mem.SoundPath=d.FileName;if(SaveSettings())Play("Alarm");}
-                catch(Exception ex){MessageBox.Show("Ses okunamadı: "+ex.Message);}
+            if(d.ShowDialog(this)==DialogResult.OK&&mem!=null){
+                string copied=null;
+                try{
+                    Directory.CreateDirectory(folder);
+                    // Keep a local validated copy, so moving the source WAV won't change the sound.
+                    copied=Path.Combine(folder,"alarm-sound-"+Guid.NewGuid().ToString("N")+".wav");
+                    File.Copy(d.FileName,copied);
+                    using(var test=new SoundPlayer(copied)){test.LoadTimeout=3000;test.Load();}
+                    mem.SoundPath=copied;mem.SoundName=Path.GetFileName(d.FileName);
+                    if(SaveSettings()){copied=null;UpdateNote();Play("Alarm");}
+                }catch(Exception ex){MessageBox.Show("WAV sesi okunamadı: "+ex.Message);}
+                finally{if(copied!=null){try{File.Delete(copied);}catch{}}}
             }
         }
     }
@@ -154,9 +185,8 @@ sealed class MainForm:Form {
             }else SetHealth("İzleme açık • "+snapshot.NativeCount+" satır • Son başarılı okuma "+now.ToString("HH:mm:ss"),Color.SeaGreen);
             if(result.Alerts.Count>0){
                 bool alarm=result.Alerts.Any(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay");
-                string category=alarm?"Alarm":result.Alerts.Any(a=>a.Category=="Haberleşme")?"Haberleşme":"İzleme";
-                var first=result.Alerts.First(a=>alarm?(a.Category!="Haberleşme"&&a.Category!="İncelenecek olay"):(category=="Haberleşme"?a.Category=="Haberleşme":true));
-                Play(category);ShowNotice(result.Alerts.Count+" yeni uyarı",first.Module+" — "+first.Description+(result.Alerts.Count>1?" ve diğerleri":""),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
+                var first=alarm?result.Alerts.First(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay"):result.Alerts[0];
+                Play("Alarm");ShowNotice(result.Alerts.Count+" yeni uyarı",first.Module+" — "+first.Description+(result.Alerts.Count>1?" ve diğerleri":""),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
             }
             if(result.Changed||result.Baseline||result.NewCount>0)Render();else UpdateSummary();
         }catch(Exception ex){Halt("İzleme işleme hatası: "+ex.Message,true);}
@@ -170,13 +200,17 @@ sealed class MainForm:Form {
         if(reportPath!=null){try{File.Delete(reportPath);}catch{}reportPath=null;}
     }
     void Play(string category){
+        // Every admitted equipment alarm (including communication/review) uses the same selected WAV.
+        // Monitoring loss remains distinguishable and cannot be silently filtered.
+        if(category!="Alarm"){SystemSounds.Asterisk.Play();return;}
         try{
-            if(category=="Alarm"&&mem!=null&&!String.IsNullOrWhiteSpace(mem.SoundPath)&&File.Exists(mem.SoundPath)){
-                if(player!=null){player.Stop();player.Dispose();}player=new SoundPlayer(mem.SoundPath);player.Play();
-            }else if(category=="Alarm")SystemSounds.Hand.Play();
-            else if(category=="Haberleşme")SystemSounds.Exclamation.Play();
-            else SystemSounds.Asterisk.Play();
-        }catch{SystemSounds.Exclamation.Play();}
+            if(player!=null){player.Stop();player.Dispose();player=null;}
+            if(mem!=null&&!String.IsNullOrWhiteSpace(mem.SoundPath)){
+                if(!File.Exists(mem.SoundPath))throw new FileNotFoundException("Seçili WAV dosyası yok.");
+                player=new SoundPlayer(mem.SoundPath);player.LoadTimeout=3000;player.Load();player.Play();
+                UpdateNote();
+            }else {SystemSounds.Hand.Play();UpdateNote();}
+        }catch(Exception ex){SystemSounds.Hand.Play();UpdateNote("Seçilen ses çalınamadı; Windows sesi kullanıldı: "+ex.Message);}
     }
     void ShowNotice(string title,string message,ToolTipIcon icon){
         try{tray.ShowBalloonTip(7000,title,message.Length>240?message.Substring(0,240):message,icon);}catch{}
@@ -187,19 +221,19 @@ sealed class MainForm:Form {
     }
     void UpdateSummary(){
         if(mem==null)return;
-        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?"Bu oturumda yok":lastGood.ToString("HH:mm:ss"))+" | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>x.Active);
+        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?"Bu oturumda yok":lastGood.ToString("HH:mm:ss"))+" | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>Rules.Visible(mem,x,showAll.Checked))+" | Gizli açık: "+mem.Incidents.Values.Count(x=>x.Active&&!Rules.Visible(mem,x,showAll.Checked));
     }
     void Render(){
         if(mem==null)return;
         UpdateSummary();
         log.SuspendLayout();active.SuspendLayout();
         try{
-            log.Rows.Clear();foreach(var e in mem.Log.Take(500)){
+            log.Rows.Clear();foreach(var e in mem.Log.Where(x=>Rules.Visible(mem,x,showAll.Checked)).Take(500)){
                 int index=log.Rows.Add(e.Time,e.Module,e.Description,e.Controller,e.Category,e.Result);
                 if((e.Result??"").StartsWith("Yeni alarm")|| (e.Result??"").StartsWith("Uyarı ("))log.Rows[index].DefaultCellStyle.ForeColor=Color.Firebrick;
                 if((e.Result??"").StartsWith("Düzeldi"))log.Rows[index].DefaultCellStyle.ForeColor=Color.SeaGreen;
             }
-            active.Rows.Clear();foreach(var i in mem.Incidents.Values.Where(x=>x.Active).OrderByDescending(x=>x.LastSeen)){
+            active.Rows.Clear();foreach(var i in mem.Incidents.Values.Where(x=>Rules.Visible(mem,x,showAll.Checked)).OrderByDescending(x=>x.LastSeen)){
                 active.Rows.Add(i.LastTime,i.Module,i.Description,i.Controller,i.Category,i.Category=="Haberleşme"?"Son görülen / kesin kapanış yok":"Son görülen açık");
             }
         }finally{log.ResumeLayout();active.ResumeLayout();}
@@ -229,9 +263,9 @@ static class Program {
         string dir=Path.Combine(Path.GetTempPath(),"TrendAlarmSelfTest-"+Guid.NewGuid().ToString("N"));
         try{
             var t=new DateTime(2026,12,29,12,0,0);
-            var old=Sample("29 Aralık 2026 Salı 11:59:00","DEMO Klima","DIGIN ON OCCURRED");
-            var cleared=Sample("29 Aralık 2026 Salı 12:00:00","DEMO Klima","DIGIN ON CLEARED");
-            var again=Sample("29 Aralık 2026 Salı 12:01:00","DEMO Klima","DIGIN ON OCCURRED");
+            var old=Sample("29 Aralık 2026 Salı 11:59:00","DEMO Klima Arıza","DIGIN ON OCCURRED");
+            var cleared=Sample("29 Aralık 2026 Salı 12:00:00","DEMO Klima Arıza","DIGIN ON CLEARED");
+            var again=Sample("29 Aralık 2026 Salı 12:01:00","DEMO Klima Arıza","DIGIN ON OCCURRED");
             var next=Sample("29 Aralık 2026 Salı 12:02:00","DEMO Donma","DIGIN ON OCCURRED");
             var normal=Sample("29 Aralık 2026 Salı 12:03:00","DEMO Ölçüm","Automatic data recording OK");
             var com=Sample("29 Aralık 2026 Salı 12:04:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
@@ -252,6 +286,22 @@ static class Program {
             var m2=new Memory();Rules.Apply(m2,new List<EventRow>{old},t);
             Rules.Apply(m2,new List<EventRow>{cleared,old},t.AddMinutes(1));
             Check(Rules.Apply(m2,new List<EventRow>{again,cleared,old},t.AddDays(1)).Alerts.Count==1,"next day occurrence");
+            var m3=new Memory();Rules.Apply(m3,new List<EventRow>(),t);
+            var generic=Sample("29 Aralık 2026 Salı 12:07:00","DEMO Durum","DIGIN ON OCCURRED");
+            var heater=Sample("29 Aralık 2026 Salı 12:08:00","DEMO Elektrikli Isıtıcı","DIGIN ON OCCURRED");
+            var unknown=Sample("29 Aralık 2026 Salı 12:09:00","DEMO Bilgi","Status message");
+            var high=Sample("29 Aralık 2026 Salı 12:10:00","DEMO Seviye","HIGH VALUE OCCURRED");
+            var testRows=new List<EventRow>{high,unknown,heater,generic};
+            var important=Rules.Apply(m3,testRows,t.AddMinutes(10));
+            Check(important.Alerts.Count==2&&important.Alerts.Any(x=>x.Category=="Isıtıcı")&&important.Alerts.Any(x=>x.Category=="Yüksek değer"),"important filters and electric heaters");
+            Check(m3.Log.Count==4&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==2&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==4,"filtered records retained, all view");
+            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==2,"active filtered");
+            m3.IncludeValues=false;Check(!Rules.Important(m3,"Yüksek değer","No priority")&&Rules.Important(m3,"Yüksek değer","Critical"),"filter configuration and critical override");
+            m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
+            Storage.Save(file,m3);var read=Storage.Load(file);
+            Check(!read.IncludeValues&&read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");
+            var legacy=Storage.Deserialize<Memory>("{\"Version\":1,\"ReviewSound\":true}");Rules.EnsureFilters(legacy);
+            Check(legacy.IncludeValues&&legacy.IncludeCommunication&&!legacy.ReviewSound&&!legacy.IncludeOther,"legacy filter migration");
             return 0;
         }catch(Exception ex){string path=Environment.GetEnvironmentVariable("TREND_TEST_LOG");if(!String.IsNullOrEmpty(path))File.WriteAllText(path,ex.ToString());return 2;}
         finally{try{Directory.Delete(dir,true);}catch{}}
