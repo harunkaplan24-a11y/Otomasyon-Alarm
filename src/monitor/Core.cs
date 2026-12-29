@@ -209,7 +209,7 @@ internal static class Ocr {
                 }
                 mosaic.Save(path,ImageFormat.Png);
             }
-            string args=Quote(path)+" stdout --tessdata-dir "+Quote(Path.Combine(Dir,"tessdata"))+" -l tur+eng --oem 1 --psm "+(boxes.Count==1?"7":"6")+(numeric?" -c tessedit_char_whitelist=0123456789,.%":"")+" tsv";
+            string args=Quote(path)+" stdout --tessdata-dir "+Quote(Path.Combine(Dir,"tessdata"))+" -l tur+eng --oem 1 --psm "+(boxes.Count==1?"7":"6")+(numeric?" -c tessedit_char_whitelist=0123456789,.%":"")+" -c tessedit_create_tsv=1";
             var psi=new ProcessStartInfo(Exe,args){WorkingDirectory=Dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
             psi.EnvironmentVariables["OMP_THREAD_LIMIT"]="2";
             var sb=new StringBuilder();var err=new StringBuilder();
@@ -219,6 +219,7 @@ internal static class Ocr {
                 if(!proc.WaitForExit(18000)){proc.Kill();proc.WaitForExit(1000);throw new IOException("OCR zaman aşımı.");}proc.WaitForExit();
                 if(proc.ExitCode!=0)throw new IOException("OCR çalıştırılamadı: "+err.ToString().Substring(0,Math.Min(160,err.Length)));
             }
+            if(!sb.ToString().Contains("level\tpage_num"))throw new IOException("OCR konum tablosu üretilemedi.");
             foreach(string line in sb.ToString().Split('\n')){
                 string[] f=line.TrimEnd('\r').Split(new[]{'\t'},12);int x,y,w,h;double conf;
                 if(f.Length!=12||f[0]!="5"||!Int32.TryParse(f[6],out x)||!Int32.TryParse(f[7],out y)||!Int32.TryParse(f[8],out w)||!Int32.TryParse(f[9],out h)||!Double.TryParse(f[10],NumberStyles.Float,CultureInfo.InvariantCulture,out conf)||conf<0||String.IsNullOrWhiteSpace(f[11]))continue;
