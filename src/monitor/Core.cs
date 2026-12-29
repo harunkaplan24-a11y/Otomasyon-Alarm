@@ -188,10 +188,10 @@ internal static class Ocr {
     static string Quote(string s){return "\""+s+"\"";}
     public static bool Installed(){return File.Exists(Exe)&&File.Exists(Path.Combine(Dir,@"tessdata\eng.traineddata"))&&File.Exists(Path.Combine(Dir,@"tessdata\tur.traineddata"));}
     // One run for a page's isolated value fields. Coordinates from TSV map words back to crops.
-    public static OcrText[] Read(Bitmap image,IList<Box> boxes,bool numeric=false){
+    public static OcrText[] Read(Bitmap image,IList<Box> boxes,bool numeric=false,int scale=3,string language=null){
         var res=boxes.Select(x=>new OcrText()).ToArray();if(boxes.Count==0)return res;
         if(!Installed())throw new IOException("OCR klasörü eksik. ZIP dosyasını tüm klasörleriyle çıkarın.");
-        const int scale=3, gap=24;int width=20,height=gap;
+        const int gap=24;int width=20,height=gap;
         var positions=new List<Rectangle>();
         foreach(var b in boxes){
             if(b==null||!b.Inside(image))throw new IOException("Tanımlı alan ekran boyutuyla uyuşmuyor.");
@@ -209,7 +209,7 @@ internal static class Ocr {
                 }
                 mosaic.Save(path,ImageFormat.Png);
             }
-            string args=Quote(path)+" stdout --tessdata-dir "+Quote(Path.Combine(Dir,"tessdata"))+" -l tur+eng --oem 1 --psm "+(boxes.Count==1?"7":"6")+(numeric?" -c tessedit_char_whitelist=0123456789,.%":"")+" -c tessedit_create_tsv=1";
+            string args=Quote(path)+" stdout --tessdata-dir "+Quote(Path.Combine(Dir,"tessdata"))+" -l "+(language??(numeric?"eng":"tur+eng"))+" --oem 1 --psm "+(boxes.Count==1?"7":"6")+(numeric?" -c tessedit_char_whitelist=0123456789,.%":"")+" -c tessedit_create_tsv=1";
             var psi=new ProcessStartInfo(Exe,args){WorkingDirectory=Dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
             psi.EnvironmentVariables["OMP_THREAD_LIMIT"]="2";
             var sb=new StringBuilder();var err=new StringBuilder();
@@ -229,13 +229,37 @@ internal static class Ocr {
             }return res;
         }finally{try{File.Delete(path);}catch{}}
     }
+    public static OcrText[] ReadNumbers(Bitmap image,IList<Box> boxes){
+        var result=Read(image,boxes,true);
+        var rule=new Rule{Kind="tank",Threshold=92};
+        for(int i=0;i<result.Length;i++){
+            if(Logic.Parse(rule,result[i].Text,result[i].Confidence).State>=0)continue;
+            var passes=new List<OcrText>{result[i],Read(image,new[]{boxes[i]},true,2,"eng")[0],Read(image,new[]{boxes[i]},true,4,"tur+eng")[0]};
+            string diagnostic=Environment.GetEnvironmentVariable("OA_OCR_TEST_REPORT");
+            if(!String.IsNullOrEmpty(diagnostic))File.AppendAllText(diagnostic,"Numeric passes: "+String.Join(" | ",passes.Select(q=>q.Text+" @ "+q.Confidence))+"\r\n",Encoding.UTF8);
+            var votes=new Dictionary<string,List<OcrText>>();
+            foreach(var q in passes){
+                if(q.Confidence<30)continue;
+                var v=Logic.Parse(rule,q.Text,100);
+                if(v.State<0)continue;
+                List<OcrText> matches;if(!votes.TryGetValue(v.Text,out matches)){matches=new List<OcrText>();votes[v.Text]=matches;}matches.Add(q);
+            }
+            var best=votes.OrderByDescending(x=>x.Value.Count).FirstOrDefault();
+            // Independent rendering/model agreement, with at least one sufficiently
+            // confident read; contradictory numeric candidates stay unknown.
+            if(best.Value!=null&&best.Value.Count>=2&&votes.Count==1&&(best.Value.Any(q=>q.Confidence>=65)||best.Value.Count==3&&best.Value.Any(q=>q.Confidence>=45))){
+                result[i]=new OcrText{Text=best.Key,Confidence=65};
+            }else result[i]=new OcrText();
+        }
+        return result;
+    }
     public static bool SelfTest(){
         using(var b=new Bitmap(460,160)){
             using(var g=Graphics.FromImage(b))using(var font=new Font("Arial",22,FontStyle.Bold)){g.Clear(Color.White);g.DrawString("ARIZA",font,Brushes.Black,5,5);g.DrawString("97,1 %",font,Brushes.Black,5,85);}
             var fault=Read(b,new[]{new Box{X=0,Y=0,W=220,H=58}})[0];
-            var tank=Read(b,new[]{new Box{X=0,Y=78,W=220,H=58}},true)[0];
+            var tank=ReadNumbers(b,new[]{new Box{X=0,Y=78,W=220,H=58}})[0];
             string report=Environment.GetEnvironmentVariable("OA_OCR_TEST_REPORT");
-            if(!String.IsNullOrEmpty(report))File.WriteAllText(report,"Fault: "+fault.Text+" conf="+fault.Confidence+"\r\nTank: "+tank.Text+" conf="+tank.Confidence,Encoding.UTF8);
+            if(!String.IsNullOrEmpty(report))File.AppendAllText(report,"Fault: "+fault.Text+" conf="+fault.Confidence+"\r\nTank: "+tank.Text+" conf="+tank.Confidence,Encoding.UTF8);
             return Logic.Parse(new Rule{Kind="fault",AlarmWords="ARIZA",NormalWords="NORMAL"},fault.Text,fault.Confidence).State==1&&Logic.Parse(new Rule{Kind="tank",Threshold=92},tank.Text,tank.Confidence).State==1;
         }
     }
@@ -266,7 +290,7 @@ internal static class Sweep {
         foreach(string kind in new[]{"fault","tank"}){
             var group=p.Rules.Where(r=>r.Kind==kind).ToList();
             for(int i=0;i<group.Count;i+=15){
-                var rules=group.Skip(i).Take(15).ToList();var data=Ocr.Read(b,rules.Select(r=>r.Area).ToList(),kind=="tank");
+                var rules=group.Skip(i).Take(15).ToList();var boxes=rules.Select(r=>r.Area).ToList();var data=kind=="tank"?Ocr.ReadNumbers(b,boxes):Ocr.Read(b,boxes);
                 for(int n=0;n<rules.Count;n++)result.Readings[rules[n].Id]=Logic.Parse(rules[n],data[n].Text,data[n].Confidence);
             }
         }return result;
