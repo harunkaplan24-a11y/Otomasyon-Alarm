@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.8)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.9)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -71,3 +71,8 @@ Eski hafıza, sabit ekipman kapsamı, ses seçimi, test bildirimi ve görev çub
 Son okunan önemli alarmlar sekmesi, hafıza tekrarları sustursa bile son başarılı Trend okumasındaki önemli kayıtları ve ses kararını gösterir. Trend okuma denetimi (sessiz) sekmesi sadece tanılama için aynı okumadan gelen bütün satırları ve kapsam kararını gösterir; ayrı bir kaynak sorgusu veya ses filtresi değildir. Hata halinde son başarılı görüntü eski olarak işaretlenir. Alarmı dene yerel örnek bir arıza kaydını aynı kurallardan geçirir ve seçili ses/bildirim mekanizmasını kullanır, saha alarm hafızasına yazmaz ve ekipmana komut göndermez. Okuma aralıkları ve Trend'i koruma mekanizması değişmedi.
 
 GitHub otomatik testi gerçek saha bağlantısı, sesin duyulması veya canlı Trend alarm yayılımı garantisi değildir. Mevcut Trend alarm sistemi asli sistem olarak kullanılmalıdır.
+
+
+## 0.5.9 — Aspiratör ve ölçüm uyarısı ayrımı
+
+Sahada istenmeyen "Üfleme V — HIGH VALUE OCCURRED" örneği nedeniyle üfleme/emiş debisi (V, VA, VAV, debi) ölçümlerinin HIGH/LOW olayları, açık arıza/alarm/donma/timeout ifadesi yoksa sesli kapsamdan çıkarıldı. Diğer HIGH/LOW olayları ve önceki ekipman kapsamı korunur. ASP, aspiratör, vantilatör ve fan için gerçek arıza ifadeleri veya çıplak fan koduna ait yapılandırılmış dijital alarm tanınır. FK/VFD alarmı ve hatası, ASP/VANT üzerinde çıplak FK koduna ait yapılandırılmış dijital alarm, donma/donma alarmı ve elektrikli ısıtıcı alarmı kapsamdadır. Start/stop, FK geri besleme ölçümleri, normal durumlar ve reset/uzaktan işletme komutları alarm sayılmaz. Son okuma denetiminde hariç bırakma nedeni görülebilir; yerel örnek alarm testi aspiratör arızasıyla çalışır. Bilinen önceki kayıtlar ve aynı gün tekrarları sessiz kalır. Gerçek Trend aspiratör alarm etiketinin saha kaydıyla eşleşmesi ayrıca doğrulanmalıdır.

@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.8.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.9.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -53,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.8)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.9)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -285,7 +285,7 @@ sealed class MainForm:Form {
                 int i=grid.Rows.Add(e.Time,e.Module,e.Description,e.Controller,e.Category,e.Result);
                 string d=Rules.Plain(e.Description);
                 if(d.Contains("CLEARED"))grid.Rows[i].DefaultCellStyle.ForeColor=Color.SeaGreen;
-                else if(d.Contains("OCCURRED")&&e.Category!="Kapsam dışı"&&e.Category!="Hariç: filtre / IGK pompa")grid.Rows[i].DefaultCellStyle.ForeColor=Color.Firebrick;
+                else if(d.Contains("OCCURRED")&&e.Category!="Kapsam dışı"&&!e.Category.StartsWith("Hariç:"))grid.Rows[i].DefaultCellStyle.ForeColor=Color.Firebrick;
             }
         }finally{grid.ResumeLayout();}
     }
@@ -589,7 +589,36 @@ static class Program {
             var expandedRows=new[]{unknownLow,unknownHigh,unknownFault}.Concat(testRows).ToList();
             var expanded=Rules.Apply(m3,expandedRows,t.AddMinutes(19));
             Check(expanded.Alerts.Count==3&&Rules.Observed(m3,expandedRows,expanded,true).Count==12,"new broad high/low and explicit fault alerted");
-            Check(Rules.TestAlarm(t).Alerts.Count==1,"isolated local alarm pipeline test");
+            var m4=new Memory();Rules.Apply(m4,new List<EventRow>(),t);
+            var wrong=Sample("29 Aralık 2026 Salı 15:42:00","MH-ZK-DEMO Üfleme V","HIGH VALUE OCCURRED");
+            var reset=Sample("29 Aralık 2026 Salı 15:40:06","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
+            var asp=Sample("29 Aralık 2026 Salı 15:42:01","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");
+            var bareAsp=Sample("29 Aralık 2026 Salı 15:42:02","KS-DEMO ASP-1","DIGIN ON OCCURRED");
+            var normalAsp=Sample("29 Aralık 2026 Salı 15:42:03","KS-DEMO ASP-2 Start Stop","DIGIN ON OCCURRED");
+            var limit=Sample("29 Aralık 2026 Salı 15:42:04","Ham Su Deposu","HIGH VALUE OCCURRED");
+            var explicitAirflowFault=Sample("29 Aralık 2026 Salı 15:42:05","DEMO Üfleme V Arıza","HIGH VALUE OCCURRED");
+            var airflowLow=Sample("29 Aralık 2026 Salı 15:42:06","MH-ZK-DEMO Emiş VA","LOW VALUE OCCURRED");
+            var fixture=new List<EventRow>{airflowLow,explicitAirflowFault,limit,normalAsp,bareAsp,asp,wrong,reset};
+            var actual=Rules.Apply(m4,fixture,t.AddHours(4));
+            Check(actual.Alerts.Count==4,"aspirator and user-reported airflow exclusion: "+actual.Alerts.Count);
+            Check(actual.Alerts.Any(e=>e.Module==asp.Module)&&actual.Alerts.Any(e=>e.Module==bareAsp.Module)&&!actual.Alerts.Any(e=>e.Module==wrong.Module||e.Module==reset.Module||e.Module==normalAsp.Module||e.Module==airflowLow.Module),"exact rejected and expected alarm events");
+            Check(Rules.Scope(wrong)=="Hariç: üfleme/emiş debisi"&&Rules.Kind(reset)=="routine","read audit explains airflow and reset");
+            Check(Rules.TestAlarm(t).Alerts.Count==1&&Rules.TestAlarm(t).Alerts[0].Module.Contains("ASP-2"),"isolated aspirator alarm pipeline test");
+            var priorityRows=new List<EventRow>{
+                Sample("29 Aralık 2026 Salı 15:46:00","KS-DEMO VANT-1 Alarm","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:01","KS-DEMO ASP-2 FK Alarm","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:02","KS-DEMO VANT1 FK","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:03","KS-DEMO Donma-Donma Alarmı","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:04","KS-DEMO ELK ISITICI Alarm","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:05","KS-DEMO ASP-1 FK Feedback","HIGH VALUE OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:06","KS-DEMO VANT-1 FK Hatası","DIGIN ON OCCURRED"),
+                Sample("29 Aralık 2026 Salı 15:46:07","KS-DEMO EH1 Timeout","DIGIN ON OCCURRED")
+            };
+            var m5=new Memory();Rules.Apply(m5,new List<EventRow>(),t);
+            var priorities=Rules.Apply(m5,priorityRows,t.AddHours(4));
+            Check(priorities.Alerts.Count==7&&priorities.Alerts.All(x=>!x.Module.Contains("Feedback")),"ASP VANT FK frost heater priority and silent feedback");
+            Check(Rules.FocusGroup(priorityRows[2].Module,priorityRows[2].Description)=="FK alarmı","bare fan FK digital alarm");
+            Check(Rules.Scope(priorityRows[5])=="Hariç: FK geri besleme","FK feedback measurement excluded");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");

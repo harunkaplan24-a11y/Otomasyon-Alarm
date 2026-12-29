@@ -136,10 +136,30 @@ internal static class Rules {
         return Has(m,@"\b(KS\b|KS\s*[-_ ]\s*[A-Z0-9]|KSMH\d|AHU\b|KLIMA SANTRAL\w*)");
     }
     static bool IsHeater(string m){
-        return Has(m,@"\b(EH(?=\b|[-_])|ELK\.?\s*ISITICI\w*|ELEKTRIK(LI)?\s*ISITICI\w*|ISITICI\w*|HEATER\w*|ELEKTRIKLI ISITMA|ELECTRIC(AL)? HEATING)\b");
+        return Has(m,@"\b(EH(?:\d+)?(?=\b|[-_])|ELK\.?\s*ISITICI\w*|ELEKTRIK(LI)?\s*ISITICI\w*|ISITICI\w*|HEATER\w*|ELEKTRIKLI ISITMA|ELECTRIC(AL)? HEATING)\b");
     }
     static bool IsExhaust(string m){
         return Has(m,@"\b(EF\s*[-_ ]\s*[A-Z0-9]|EG[ZS]O[ZS]\w*|EXHAUST\s*FAN\w*)");
+    }
+    static bool IsAspiratorOrFan(string m){
+        return Has(m,@"\b(ASP(?:IRATOR)?|VNT|VANT(?:ILATOR)?|VENTILATOR|FAN)(?=\b|[-_]|\d)");
+    }
+    static bool IsFk(string m){
+        return Has(m,@"\b(FK|F\.\s*K\.?|FREKANS KONVERTOR\w*|VFD|INVERTER)(?=\b|[-_]|\d)");
+    }
+    static bool IsFkFeedback(string m){
+        return IsFk(m)&&Has(m,@"\b(FEEDBACK|FBACK|GERI BESLEME\w*)\b");
+    }
+    static bool IsBareFanPoint(string m){
+        return Has(m,@"\b(ASP(?:IRATOR)?|VNT|VANT(?:ILATOR)?|VENTILATOR|FAN)\s*[-_ ]?\s*\d+\s*$");
+    }
+    static bool IsAdministrative(string d){
+        return d.StartsWith("[REMOTE COMMAND")||d.StartsWith("REMOTE COMMAND")||Has(d,@"^USER HAS LOGGED (IN|OUT)\b");
+    }
+    static bool IsAirflowMeasurement(string m){
+        // Trend abbreviates terminal airflow values as "Üfleme V", "Üfleme VA".
+        // Keep actual alarm/fault/donma/timeout points even if the label mentions airflow.
+        return Has(m,@"\b(UFLEME|EMIS)\s+(V|VA|VAV|DEBI\w*|HAVA DEBI\w*)\b")||Has(m,@"\bVAV\b.*\b(DEBI\w*|AIRFLOW|FLOW)\b");
     }
     static bool IsPlant(string m){
         return Has(m,@"\b(KAZAN\w*|KZ\s*[-_]\s*TM\b|CHILLER\w*|CH\s*[-_]\s*TM\b|ABS\s*[-_ ]?\s*CH\b|JET\s*SOGUTMA|SOGUTMA\s*KULE\w*|KULE\s*[-_ ]\s*\d|GEN\s*[-_ ]\s*\d|TRIJEN\w*|TRIGEN\w*|JENERATOR\w*|GENERATOR\w*|HEX\b|AKT\b|ACT\s*[-_]\s*TM\b|BJ\s*[-_]\s*TM\b|BUHAR\s*JEN\w*|KULLANIM\s*SUYU|HAM\s*SU\b|SU\s*DEPO\w*|YANGIN\s*(SU\w*|HAT\w*|BASINC\w*)|GIDIS\s*KOL{1,2}EKTOR\w*|DONUS\s*KOL{1,2}EKTOR\w*)");
@@ -159,23 +179,30 @@ internal static class Rules {
     }
     public static string FocusGroup(string module,string description){
         string m=Plain(module),d=Plain(description),t=m+" "+d;
-        if(Excluded(m,d))return "";
+        if(Excluded(m,d)||IsAdministrative(d))return "";
         bool heater=IsHeater(m),ahu=IsAhu(m),exhaust=IsExhaust(m),plant=IsPlant(m);
         bool onOrClear=Has(d,@"\b(OCCURRED|CLEARED)\b");
         // Without a structured occurrence, require an explicit abnormal description, not merely a fault-named point.
         bool namedFault=onOrClear&&ExplicitFault(t)&&!Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
         bool describedFault=ExplicitFault(d)&&!NormalSignal(d)&&!Has(d,@"\b(RESET|RESOLVED|RESTORED|ACKNOWLEDGED|CLEARED)\b");
         bool negative=Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
-        bool fault=(namedFault||describedFault)&&!negative;
+        bool fk=IsFk(m);
+        bool fkError=fk&&onOrClear&&Has(t,@"\b(HATA\w*|ERROR\w*)\b");
+        bool fault=(namedFault||describedFault||fkError)&&!negative;
+        if(negative)return "";
         // Explicitly requested high/low events do not require a known equipment prefix.
         // Filter dirt and IGK pump exclusions above still take precedence.
         bool limit=onOrClear&&Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
+        if(limit&&(IsAirflowMeasurement(m)||IsFkFeedback(m))&&!fault)return "";
+        if(fk&&fault)return "FK alarmı";
         if(limit)return heater?"Elektrikli ısıtıcı":ahu&&!exhaust?"Klima santrali":exhaust?"Egzoz fanı":plant?"Ana tesis":"Yüksek/düşük değer";
         // Some devices identify configured digital alarms only by equipment ID.
         // Ignore normal start/stop/command/feedback states.
         bool digital=onOrClear&&!negative&&Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")&&!NormalSignal(m);
         bool bareAhu=digital&&Has(m,@"^KS\s*[-_]\s*[A-Z0-9]+(?:\s*[-_]\s*[A-Z0-9]+)*$");
         if(heater)return fault||digital?"Elektrikli ısıtıcı":"";
+        if(fk&&digital&&IsAspiratorOrFan(m)&&Has(m,@"\bFK\s*$"))return "FK alarmı";
+        if(IsAspiratorOrFan(m)&&!exhaust&&!plant&&(fault||(digital&&IsBareFanPoint(m))))return "Aspiratör / fan";
         if(ahu&&!exhaust)return fault||bareAhu?"Klima santrali":"";
         if(exhaust)return fault||digital?"Egzoz fanı":"";
         if(plant&&(fault||digital))return "Ana tesis";
@@ -193,7 +220,12 @@ internal static class Rules {
     }
     public static string Scope(EventRow row){
         if(Kind(row)=="routine")return "Rutin kayıt";
-        if(Excluded(Plain(row.Module),Plain(row.Description)))return "Hariç: filtre / IGK pompa";
+        string m=Plain(row.Module),d=Plain(row.Description);
+        if(Excluded(m,d))return "Hariç: filtre / IGK pompa";
+        if(Has(d,@"\b(HIGH VALUE|LOW VALUE)\b")&&FocusGroup(row.Module,row.Description)==""){
+            if(IsAirflowMeasurement(m))return "Hariç: üfleme/emiş debisi";
+            if(IsFkFeedback(m))return "Hariç: FK geri besleme";
+        }
         string group=FocusGroup(row.Module,row.Description);
         return group.Length>0?group:"Kapsam dışı";
     }
@@ -214,7 +246,7 @@ internal static class Rules {
     public static Result TestAlarm(DateTime now){
         var m=new Memory();
         Apply(m,new List<EventRow>(),now);
-        var test=new EventRow{Time=now.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture),Module="KS-TEST Donma",Description="DIGIN ON OCCURRED",Priority="Test",Site="TEST",Lan="TEST",Controller="TEST"};
+        var test=new EventRow{Time=now.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture),Module="KS-TEST ASP-2 Arıza",Description="DIGIN ON OCCURRED",Priority="Test",Site="TEST",Lan="TEST",Controller="TEST"};
         return Apply(m,new List<EventRow>{test},now);
     }
     public static bool Visible(Memory mem,Entry e,bool all){
@@ -225,6 +257,7 @@ internal static class Rules {
     }
     public static string Kind(EventRow row){
         string d=Plain(row.Description);
+        if(IsAdministrative(d))return "routine";
         if(Regex.IsMatch(d,@"\bCLEARED\b"))return "clear";
         if(Regex.IsMatch(d,@"\bOCCURRED\b"))return "on";
         if(d=="AUTOMATIC DATA RECORDING OK"||d.StartsWith("SCHEDULER COMMAND COMPLETED:"))return "routine";
