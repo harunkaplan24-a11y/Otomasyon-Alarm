@@ -230,16 +230,16 @@ internal static class Ocr {
         }finally{try{File.Delete(path);}catch{}}
     }
     public static OcrText[] ReadNumbers(Bitmap image,IList<Box> boxes){
-        var result=Read(image,boxes,true);
+        var result=Read(image,boxes,true,2,"eng");
         var rule=new Rule{Kind="tank",Threshold=92};
         for(int i=0;i<result.Length;i++){
             if(Logic.Parse(rule,result[i].Text,result[i].Confidence).State>=0)continue;
-            var passes=new List<OcrText>{result[i],Read(image,new[]{boxes[i]},true,2,"eng")[0],Read(image,new[]{boxes[i]},true,4,"tur+eng")[0]};
+            var passes=new List<OcrText>{result[i],Read(image,new[]{boxes[i]},true,3,"eng")[0],Read(image,new[]{boxes[i]},true,4,"tur+eng")[0]};
             string diagnostic=Environment.GetEnvironmentVariable("OA_OCR_TEST_REPORT");
             if(!String.IsNullOrEmpty(diagnostic))File.AppendAllText(diagnostic,"Numeric passes: "+String.Join(" | ",passes.Select(q=>q.Text+" @ "+q.Confidence))+"\r\n",Encoding.UTF8);
             var votes=new Dictionary<string,List<OcrText>>();
             foreach(var q in passes){
-                if(q.Confidence<30)continue;
+                if(q.Confidence<0)continue;
                 var v=Logic.Parse(rule,q.Text,100);
                 if(v.State<0)continue;
                 List<OcrText> matches;if(!votes.TryGetValue(v.Text,out matches)){matches=new List<OcrText>();votes[v.Text]=matches;}matches.Add(q);
@@ -247,7 +247,7 @@ internal static class Ocr {
             var best=votes.OrderByDescending(x=>x.Value.Count).FirstOrDefault();
             // Independent rendering/model agreement, with at least one sufficiently
             // confident read; contradictory numeric candidates stay unknown.
-            if(best.Value!=null&&best.Value.Count>=2&&votes.Count==1&&(best.Value.Any(q=>q.Confidence>=65)||best.Value.Count==3&&best.Value.Any(q=>q.Confidence>=45))){
+            if(best.Value!=null&&best.Value.Count>=2&&votes.Count==1&&(best.Value.Any(q=>q.Confidence>=65)||best.Value.Count==3&&best.Value.All(q=>q.Confidence>=35)&&best.Value.Any(q=>q.Confidence>=45))){
                 result[i]=new OcrText{Text=best.Key,Confidence=65};
             }else result[i]=new OcrText();
         }
