@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Otomasyon Alarm - Java Okuma Testi")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
 
 static class Native {
     internal delegate bool EnumProc(IntPtr window, IntPtr data);
@@ -27,9 +27,18 @@ static class Native {
     internal static string Title(IntPtr w) { var b = new StringBuilder(512); GetWindowText(w,b,b.Capacity); return b.ToString(); }
     internal static string Class(IntPtr w) { var b = new StringBuilder(256); GetClassName(w,b,b.Capacity); return b.ToString(); }
     internal static string ProcessName(IntPtr w) { try { uint p; GetWindowThreadProcessId(w,out p); using(var proc=Process.GetProcessById((int)p)) return proc.ProcessName; } catch { return ""; } }
+    internal static uint ProcessId(IntPtr w) { uint p; GetWindowThreadProcessId(w,out p); return p; }
+    internal static bool JavaFrame(IntPtr w) {
+        string c=Class(w).ToLowerInvariant();
+        return c.StartsWith("sunawt") || c.Contains("javaplugin") || c.Contains("jp2");
+    }
+    internal static bool JavaProcess(IntPtr w) {
+        string p=ProcessName(w).ToLowerInvariant();
+        return p=="java" || p=="javaw" || p=="jp2launcher" || p=="javaws";
+    }
     internal static bool Candidate(IntPtr w) {
         string p=ProcessName(w).ToLowerInvariant(), c=Class(w).ToLowerInvariant();
-        return p=="iexplore" || p=="msedge" || p=="java" || p=="javaw" || p=="jp2launcher" || c=="ieframe" || c.StartsWith("sunawt");
+        return p=="iexplore" || p=="msedge" || p=="java" || p=="javaw" || p=="jp2launcher" || c=="ieframe" || JavaFrame(w) || JavaProcess(w);
     }
 }
 static class Privacy {
@@ -115,39 +124,69 @@ sealed class Scanner {
     internal Scanner(Bridge b) { bridge=b; }
     bool Limit() { if(nodes>=450 || watch.ElapsedMilliseconds>12000) { truncated=true; return true; } return false; }
     internal string Scan(IntPtr selected) {
-        report.AppendLine("OTOMASYON ALARM — JAVA OKUMA TESTİ 0.1");
+        report.AppendLine("OTOMASYON ALARM — JAVA OKUMA TESTİ 0.2");
         report.AppendLine("Tarih: "+DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         report.AppendLine("Köprü: "+bridge.DllName+" | uygulama: x86");
-        if(!Native.IsWindow(selected)||!Native.Candidate(selected)) return report.AppendLine("Seçilen otomasyon penceresi artık geçerli değil. Yenileyip yeniden seçin.").ToString();
+        if(!Native.IsWindow(selected)||!Native.Candidate(selected)) return report.AppendLine("Seçilen pencere artık geçerli değil. Yenileyip yeniden seçin.").ToString();
         var handles=new List<IntPtr>(); handles.Add(selected);
         Native.EnumChildWindows(selected,delegate(IntPtr w,IntPtr unused) {
             if(handles.Count>=1500){truncated=true;return false;}
-            if(Native.IsWindowVisible(w))handles.Add(w);
+            // Java applet child HWND may be marked hidden. Query it without changing visibility.
+            if(Native.IsWindow(w)) handles.Add(w);
             return true;
         },IntPtr.Zero);
+        var prioritized=new List<IntPtr>(); var other=new List<IntPtr>();
+        int hidden=0,javaCandidates=0;
+        foreach(var w in handles){
+            if(!Native.IsWindowVisible(w))hidden++;
+            if(Native.JavaFrame(w)||Native.JavaProcess(w)){prioritized.Add(w);javaCandidates++;}
+            else other.Add(w);
+        }
+        prioritized.AddRange(other);
+        report.AppendLine("Seçilen pencere ve alt pencereler: "+handles.Count+" | gizli: "+hidden+" | Java adayı: "+javaCandidates);
+        report.AppendLine("Java işlemleri (yalnızca işlem sayısı):");
+        foreach(string p in new string[]{"java","javaw","jp2launcher","javaws"}) {
+            try { var ps=Process.GetProcessesByName(p); report.AppendLine(p+": "+ps.Length); foreach(var a in ps)a.Dispose(); } catch {}
+        }
+        report.AppendLine("Alt pencere sınıfları (en fazla 25):");
+        var displayed=new HashSet<string>();
+        foreach(var h in prioritized) {
+            string v=Privacy.Clean(Native.Class(h))+" / "+Privacy.Clean(Native.ProcessName(h));
+            if(displayed.Add(v))report.AppendLine("  "+v);
+            if(displayed.Count>=25)break;
+        }
         var accepted=new List<IntPtr>();
+        int attempts=0;
         watch.Start();
-        foreach(var h in handles) {
+        foreach(var h in prioritized) {
             if(Limit())break;
+            if(!Native.IsWindow(h))continue;
             bool covered=false;
             foreach(var a in accepted) if(Native.IsChild(a,h)) { covered=true;break; }
             if(covered)continue;
-            if(bridge.isJava(h)==0)continue;
-            javaWindows++;
+            // isJavaWindow is optimized for top-level windows. It is not a prerequisite
+            // for asking the bridge for an embedded HWND's accessible context.
+            attempts++;
             int vm; long context;
-            if(bridge.root(h,out vm,out context)==0 || context==0) { errors++;continue; }
+            int result=bridge.root(h,out vm,out context);
+            if(result==0 || context==0) {
+                if(Native.JavaFrame(h) && bridge.isJava(h)!=0){javaWindows++;errors++;}
+                continue;
+            }
+            javaWindows++;
             roots++;
             report.AppendLine("\r\nJava bileşeni "+roots+" ("+Privacy.Clean(Native.Class(h))+")");
+            int before=readable;
             try { Walk(vm,context,0,""+roots); }
             finally { bridge.release(vm,context); }
-            accepted.Add(h);
+            if(readable>before)accepted.Add(h);
         }
         var summary=new StringBuilder();
         summary.AppendLine("SONUÇ");
-        if(roots==0) summary.AppendLine("Java erişilebilirlik ağacı bulunamadı. Applet açık mı? Java Access Bridge etkinleştirildikten sonra pencere yeniden açıldı mı?");
+        if(roots==0) summary.AppendLine("Java erişilebilirlik ağacı bulunamadı. 'Köprü testi' düğmesiyle Java'nın bağımsız örnek ekranda çalışıp çalışmadığını kontrol edin.");
         else if(readable==0) summary.AppendLine("Java bağlantısı var; okunabilir ad/değer bulunamadı. Grafik alanı özel çizim olabilir.");
         else summary.AppendLine("Java verileri okunabildi. Aşağıdaki satırlarda gerçek ekipman adı ve durumunun bulunup bulunmadığını kontrol edin.");
-        summary.AppendLine("Java kökü: "+roots+" | Java penceresi: "+javaWindows+" | düğüm: "+nodes+" | veri satırı: "+readable+" | hata: "+errors);
+        summary.AppendLine("Java kökü: "+roots+" | Java adayı: "+javaCandidates+" | doğrudan sorgu: "+attempts+" | Java penceresi: "+javaWindows+" | düğüm: "+nodes+" | veri satırı: "+readable+" | hata: "+errors);
         if(truncated)summary.AppendLine("Sınır nedeniyle tarama kısmi. Eksik veri normal/alarm yok anlamına gelmez.");
         summary.AppendLine("Bu yalnızca testtir; alarm izlemesi yapılmamıştır. Raporu paylaşmadan önce özel bilgileri kontrol edin.");
         summary.AppendLine();summary.Append(report);
@@ -201,12 +240,12 @@ sealed class Choice {
 sealed class MainForm:Form {
     readonly ComboBox choices=new ComboBox();
     readonly TextBox output=new TextBox();
-    readonly Button refresh=new Button(),scan=new Button(),save=new Button();
+    readonly Button refresh=new Button(),scan=new Button(),save=new Button(),probe=new Button();
     readonly Label status=new Label();
     readonly Timer poll=new Timer();
     Process worker; string temp; DateTime started;
     internal MainForm(){
-        Text="Otomasyon Alarm • Java Okuma Testi"; MinimumSize=new Size(720,480); Size=new Size(980,680);
+        Text="Otomasyon Alarm • Java Okuma Testi 0.2"; MinimumSize=new Size(720,480); Size=new Size(980,680);
         StartPosition=FormStartPosition.CenterScreen; Font=new Font("Segoe UI",10);
         var top=new Panel{Dock=DockStyle.Top,Width=ClientSize.Width,Height=140,Padding=new Padding(16),BackColor=Color.FromArgb(233,240,248)};
         var heading=new Label{Text="Java veri okuma testi",Font=new Font("Segoe UI",18,FontStyle.Bold),AutoSize=true,Location=new Point(16,12)};
@@ -217,21 +256,24 @@ sealed class MainForm:Form {
         top.Controls.AddRange(new Control[]{heading,help,choices,refresh,scan});
         var bottom=new Panel{Dock=DockStyle.Bottom,Width=ClientSize.Width,Height=58,Padding=new Padding(12)};
         save.Text="Raporu kaydet";save.SetBounds(12,10,150,36);save.Enabled=false;
-        status.Text="Hazır";status.SetBounds(174,18,ClientSize.Width-190,25);status.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
-        bottom.Controls.AddRange(new Control[]{save,status});
+        probe.Text="Köprü testi";probe.SetBounds(172,10,135,36);
+        status.Text="Hazır";status.SetBounds(320,18,ClientSize.Width-336,25);status.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
+        bottom.Controls.AddRange(new Control[]{save,probe,status});
         output.Multiline=true;output.ReadOnly=true;output.ScrollBars=ScrollBars.Both;output.WordWrap=false;output.Font=new Font("Consolas",10);output.Dock=DockStyle.Fill;
         output.Text="Sadece seçilen pencere okunur. Herhangi bir otomasyon komutu gönderilmez.\r\nAlarm sistemi bu testte aktif değildir.";
         Controls.Add(output);Controls.Add(bottom);Controls.Add(top);
-        refresh.Click+=delegate{RefreshChoices();}; scan.Click+=delegate{StartScan();}; save.Click+=delegate{Save();};
+        refresh.Click+=delegate{RefreshChoices();}; scan.Click+=delegate{StartScan(false);}; probe.Click+=delegate{StartScan(true);}; save.Click+=delegate{Save();};
         poll.Interval=250;poll.Tick+=delegate{Poll();}; Shown+=delegate{RefreshChoices();}; FormClosing+=delegate{StopWorker();};
     }
     void RefreshChoices(){
         choices.Items.Clear();
         int preferred=-1;
         Native.EnumWindows(delegate(IntPtr w,IntPtr ignored){
-            if(w==Handle||!Native.IsWindowVisible(w)||!Native.Candidate(w))return true;
-            var t=Native.Title(w); if(String.IsNullOrWhiteSpace(t))return true;
-            if(Privacy.Sensitive(t))return true;
+            if(w==Handle||!Native.Candidate(w))return true;
+            bool javaFrame=Native.JavaFrame(w);
+            if(!Native.IsWindowVisible(w)&&!javaFrame)return true;
+            var t=Native.Title(w); if(Privacy.Sensitive(t))return true;
+            if(String.IsNullOrWhiteSpace(t)){if(!javaFrame)return true;t="Ayrı Java bileşeni: "+Native.Class(w);}
             int index=choices.Items.Add(new Choice{Window=w,Name=Privacy.Clean(t)+" ["+Native.ProcessName(w)+"]"});
             if(preferred<0&&Regex.IsMatch(t,@"(?i)trend|963|schematic|otomasyon"))preferred=index;
             return true;
@@ -240,18 +282,18 @@ sealed class MainForm:Form {
         scan.Enabled=choices.Items.Count>0;
         status.Text=choices.Items.Count>0?"Pencereyi seçip Java verisini okuyun.":"Uygun pencere bulunamadı. Otomasyonu açın ve Yenile'ye basın.";
     }
-    void StartScan(){
+    void StartScan(bool testBridge){
         var choice=choices.SelectedItem as Choice;
-        if(choice==null||!Native.IsWindow(choice.Window)){RefreshChoices();return;}
-        if(MessageBox.Show(this,"Seçilen pencerede giriş ekranı değil açık otomasyon şeması bulunduğundan emin olun.\r\nTek seferlik salt okunur tarama başlatılsın mı?","Java testi",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+        if(!testBridge&&(choice==null||!Native.IsWindow(choice.Window))){RefreshChoices();return;}
+        if(!testBridge&&MessageBox.Show(this,"Seçilen pencerede giriş ekranı değil açık otomasyon şeması bulunduğundan emin olun.\r\nTek seferlik salt okunur tarama başlatılsın mı?","Java testi",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
         try{
             temp=Path.Combine(Path.GetTempPath(),"OtomasyonJavaTest-"+Guid.NewGuid().ToString("N")+".txt");
-            var start=new ProcessStartInfo(Application.ExecutablePath,"--worker "+choice.Window.ToInt64().ToString(CultureInfo.InvariantCulture)+" \""+temp+"\"");
+            var start=new ProcessStartInfo(Application.ExecutablePath,"--worker "+(testBridge?"probe":choice.Window.ToInt64().ToString(CultureInfo.InvariantCulture))+" \""+temp+"\"");
             start.UseShellExecute=false;start.CreateNoWindow=true;
             worker=Process.Start(start);started=DateTime.UtcNow;poll.Start();
-            choices.Enabled=refresh.Enabled=scan.Enabled=save.Enabled=false;
+            choices.Enabled=refresh.Enabled=scan.Enabled=save.Enabled=probe.Enabled=false;
             status.Text="Java bağlantısı deneniyor…";output.Text="Tarama sürüyor. Birkaç saniye bekleyin.";
-        }catch(Exception ex){StopWorker();output.Text="Test başlatılamadı: "+ex.Message;status.Text="Hata";choices.Enabled=refresh.Enabled=scan.Enabled=true;}
+        }catch(Exception ex){StopWorker();output.Text="Test başlatılamadı: "+ex.Message;status.Text="Hata";choices.Enabled=refresh.Enabled=probe.Enabled=true;scan.Enabled=choices.Items.Count>0;}
     }
     void Poll(){
         if(worker==null)return;
@@ -260,13 +302,13 @@ sealed class MainForm:Form {
         if(expired&&!worker.HasExited)try{worker.Kill();}catch{}
         try{output.Text=File.Exists(temp)?File.ReadAllText(temp,Encoding.UTF8):"Java köprüsü yanıt vermedi veya test tamamlanamadı.\r\nBu sonuç alarm yok anlamına gelmez.\r\nOtomasyon penceresinde herhangi bir değişiklik yapılmadı.";}
         catch(Exception ex){output.Text="Rapor okunamadı: "+ex.Message;}
-        StopWorker(); choices.Enabled=refresh.Enabled=scan.Enabled=save.Enabled=true;
+        StopWorker(); choices.Enabled=refresh.Enabled=save.Enabled=probe.Enabled=true;scan.Enabled=choices.Items.Count>0;
         status.Text=expired?"Zaman aşımı. Yalnızca test işlemi sonlandırıldı.":"Test tamamlandı. Sonuçları kontrol edin.";
     }
     void StopWorker(){
         poll.Stop();
         if(worker!=null){try{if(!worker.HasExited)worker.Kill();}catch{}worker.Dispose();worker=null;}
-        if(temp!=null){try{File.Delete(temp);}catch{}temp=null;}
+        if(temp!=null){try{File.Delete(temp);File.Delete(temp+".jar");}catch{}temp=null;}
     }
     void Save(){
         using(var d=new SaveFileDialog{FileName="JavaTest-Raporu.txt",Filter="Metin dosyası (*.txt)|*.txt"}){
@@ -283,18 +325,53 @@ static class Program {
             Environment.ExitCode=ok?0:1;return;
         }
         if(args.Length==3&&args[0]=="--worker"){
+            Process sample=null; string jar=args[2]+".jar";
             try {
+                bool probe=args[1]=="probe";
                 var bridge=new Bridge();
+                if(probe){
+                    string java=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Java\jre1.8.0_451\bin\javaw.exe");
+                    if(!File.Exists(java))throw new InvalidOperationException("Örnek test için Java 8u451 x86 javaw.exe bulunamadı.");
+                    using(var resource=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("BridgeProbe.jar")){
+                        if(resource==null)throw new InvalidOperationException("Örnek Java testi bu derlemede gömülü değil.");
+                        using(var file=File.Create(jar))resource.CopyTo(file);
+                    }
+                    sample=Process.Start(new ProcessStartInfo(java,"-jar \""+jar+"\""){UseShellExecute=false,CreateNoWindow=true});
+                }
                 var ctx=new ApplicationContext();
-                var t=new Timer{Interval=1800};
+                var t=new Timer{Interval=probe?5500:3000};
+                var time=Stopwatch.StartNew();
                 t.Tick+=delegate{
+                    IntPtr hwnd=IntPtr.Zero;
+                    if(probe){
+                        Native.EnumWindows(delegate(IntPtr w,IntPtr ignored){
+                            if(Native.ProcessId(w)==(uint)sample.Id&&Native.Title(w)=="JAB Bridge Probe"){
+                                hwnd=w;return false;
+                            }return true;
+                        },IntPtr.Zero);
+                        if(hwnd==IntPtr.Zero&&time.ElapsedMilliseconds<13000&&!sample.HasExited){t.Interval=1000;return;}
+                    }else hwnd=new IntPtr(Int64.Parse(args[1],CultureInfo.InvariantCulture));
                     t.Stop();
-                    try { long hwnd=Int64.Parse(args[1],CultureInfo.InvariantCulture); File.WriteAllText(args[2],new Scanner(bridge).Scan(new IntPtr(hwnd)),new UTF8Encoding(true)); }
+                    try {
+                        if(probe&&hwnd==IntPtr.Zero)throw new InvalidOperationException("Örnek Java penceresi açılmadı. Kurulu Java'nın çalışması ayrıca kontrol edilmeli.");
+                        string result=new Scanner(bridge).Scan(hwnd);
+                        if(probe){
+                            string flag=result.Contains("Ad: JAB_PROBE_OK")||result.Contains("Değer: JAB_PROBE_OK")?
+                                "KÖPRÜ TESTİ BAŞARILI: Java örnek etiketi okundu. Trend applet'inde veri yoksa sorun applet erişilebilirliği veya entegrasyonudur.":
+                                "KÖPRÜ TESTİ BAŞARISIZ: Java örnek etiketi okunamadı. Önce gerçek Java sürecinin yeniden başlatılması ve JAB ayarı kontrol edilmeli.";
+                            result="BAĞIMSIZ ÖRNEK TESTİ (canlı otomasyon verisi değildir)\r\n"+flag+"\r\n\r\n"+result;
+                        }
+                        File.WriteAllText(args[2],result,new UTF8Encoding(true));
+                    }
                     catch(Exception ex){try{File.WriteAllText(args[2],"Java okuma hatası: "+ex.Message,Encoding.UTF8);}catch{}}
                     finally{ctx.ExitThread();}
                 };
                 t.Start();Application.Run(ctx);t.Dispose();
             }catch(Exception ex){try{File.WriteAllText(args[2],"Java bağlantı hatası: "+ex.Message,Encoding.UTF8);}catch{}}
+            finally{
+                if(sample!=null){try{if(!sample.HasExited)sample.Kill();sample.WaitForExit(2000);}catch{}sample.Dispose();}
+                try{File.Delete(jar);}catch{}
+            }
             return;
         }
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new MainForm());
