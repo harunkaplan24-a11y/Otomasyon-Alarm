@@ -22,6 +22,7 @@ public sealed class EventRow {
 }
 public sealed class Snapshot {
     public string Error {get;set;}
+    public bool ListChanged {get;set;}
     public List<EventRow> Rows {get;set;}
     public int NativeCount {get;set;}
     public bool HiddenSource {get;set;}
@@ -222,36 +223,31 @@ internal static class Rules {
     }
     public static string FocusGroup(string module,string description){
         string m=Plain(module),d=Plain(description),t=m+" "+d;
-        if(Excluded(m,d)||IsAdministrative(d))return "";
+        if(Excluded(m,d)||IsAdministrative(d)||d=="AUTOMATIC DATA RECORDING OK"||d.StartsWith("SCHEDULER COMMAND COMPLETED:"))return "";
         bool heater=IsHeater(m),ahu=IsAhu(m),exhaust=IsExhaust(m),plant=IsPlant(m);
         bool onOrClear=Has(d,@"\b(OCCURRED|CLEARED)\b");
-        // Without a structured occurrence, require an explicit abnormal description, not merely a fault-named point.
-        bool namedFault=onOrClear&&ExplicitFault(t)&&!Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
-        bool describedFault=ExplicitFault(d)&&!NormalSignal(d)&&!Has(d,@"\b(RESET|RESOLVED|RESTORED|ACKNOWLEDGED|CLEARED)\b");
         bool negative=Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
+        if(negative)return "";
         bool fk=IsFk(m);
         bool fkError=fk&&onOrClear&&Has(t,@"\b(HATA\w*|ERROR\w*)\b");
-        bool fault=(namedFault||describedFault||fkError)&&!negative;
-        if(negative)return "";
-        // No generic high/low measurement notifications. A specifically named
-        // fault, frost, timeout or alarm point remains a fault even if encoded as a limit.
+        bool namedFault=onOrClear&&ExplicitFault(t);
+        bool describedFault=ExplicitFault(d)&&!NormalSignal(d)&&!Has(d,@"\b(RESET|RESOLVED|RESTORED|ACKNOWLEDGED|CLEARED)\b");
+        bool fault=namedFault||describedFault||fkError;
+        // Revert to 0.5.2's source-confirmed alarm eligibility, not a guessed device-name allowlist.
+        // Suppress only known nuisance classes; ordinary measurements stay quiet.
         bool limit=Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
         if(limit&&!(onOrClear&&(ExplicitFaultPoint(m)||ExplicitFaultPoint(d)||fkError)))return "";
-        if(fk&&fault)return "FK alarmı";
-        if(limit)return heater?"Elektrikli ısıtıcı":ahu&&!exhaust?"Klima santrali":exhaust?"Egzoz fanı":plant?"Ana tesis":"Açık arıza/alarm";
-        // Some devices identify configured digital alarms only by equipment ID.
-        // Ignore normal start/stop/command/feedback states.
-        bool digital=onOrClear&&!negative&&Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")&&!NormalSignal(m);
-        bool bareAhu=digital&&Has(m,@"^KS\s*[-_]\s*[A-Z0-9]+(?:\s*[-_]\s*[A-Z0-9]+)*$");
-        if(heater)return fault||digital?"Elektrikli ısıtıcı":"";
-        if(fk&&digital&&IsAspiratorOrFan(m)&&Has(m,@"\bFK\s*$"))return "FK alarmı";
-        if(IsAspiratorOrFan(m)&&!exhaust&&!plant&&(fault||(digital&&IsBareFanPoint(m))))return "Aspiratör / fan";
-        if(ahu&&!exhaust)return fault||bareAhu?"Klima santrali":"";
-        if(exhaust)return fault||digital?"Egzoz fanı":"";
-        if(plant&&(fault||digital))return "Ana tesis";
-        // A clearly named fault/alarm/freeze/timeout must not disappear just because
-        // the site uses a module label without our equipment prefix.
-        return fault?"Açık arıza/alarm":"";
+        if(m=="963 SUPERVISOR"&&Has(d,@"\bDEAF ETHERNET NODE\b"))return "";
+        if(!fault&&NormalSignal(m))return "";
+        if(!onOrClear&&!fault)return "";
+        // Device names are used to label alarms, never to reject a structured occurrence.
+        if(fk)return "FK alarmı";
+        if(heater)return "Elektrikli ısıtıcı";
+        if(plant)return "Ana tesis";
+        if(exhaust)return "Egzoz fanı";
+        if(IsAspiratorOrFan(m))return "Aspiratör / fan";
+        if(ahu)return "Klima santrali";
+        return fault?"Açık arıza/alarm":"Trend alarmı";
     }
     public static bool Important(Memory mem,string cat,string module,string description){
         if(cat=="Veri boşluğu")return true;
@@ -339,6 +335,14 @@ internal static class Rules {
         }
         return "Önceden işlendi — ses yok";
     }
+    // A previous narrow filter could mark an unseen-to-the-operator incident active.
+    // Only a NEW row of that exact source/type may recover it; never replay old rows.
+    static bool PreviouslyFiltered(Memory mem,EventRow row,Incident incident){
+        if(!String.IsNullOrEmpty(incident.LastAudibleDay))return false;
+        return mem.Log.Any(e=>e.Result=="Belirlenen kapsam dışı — sessiz"&&
+            Normal(e.Description)==Normal(row.Description)&&
+            e.SourceId==Hash(Normal(e.Time)+"|"+row.SourceKey+"|"+Normal(e.Description)));
+    }
     public static Result Apply(Memory mem,List<EventRow> rows,DateTime now){
         EnsureFilters(mem);
         var result=new Result();
@@ -422,7 +426,7 @@ internal static class Rules {
                         incident.LastAudibleDay=today;
                         entry.Result=afterReset?"Reset sonrası yeniden alarm":"Düzeldikten sonra yeniden alarm";
                         result.Alerts.Add(entry);
-                    }else if(wasActive)entry.Result="Devam ediyor — sessiz";
+                    }else if(wasActive&&!(kind=="on"&&Important(mem,cat,row.Module,row.Description)&&PreviouslyFiltered(mem,row,incident)))entry.Result="Devam ediyor — sessiz";
                     else if(!Important(mem,cat,row.Module,row.Description))entry.Result="Belirlenen kapsam dışı — sessiz";
                     else if(mem.DailyQuiet&&incident.LastAudibleDay==today)entry.Result="Bugün bildirildi — sessiz";
                     else{

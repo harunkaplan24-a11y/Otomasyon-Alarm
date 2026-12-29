@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.6.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.2.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -35,7 +35,7 @@ sealed class MainForm:Form {
     readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Otomasyon Alarm - Trend 963",Visible=true};
     readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=350};
     Process worker;string reportPath;Stopwatch workerClock;DateTime next=DateTime.MaxValue,lastGood=DateTime.MinValue,lastChanged=DateTime.MinValue;
-    IntPtr target=IntPtr.Zero,cachedList=IntPtr.Zero,cachedParent=IntPtr.Zero,cachedHeader=IntPtr.Zero;uint sourcePid;bool monitoring,initializing,exit,hadFailure,staleSound;int fails;
+    IntPtr target=IntPtr.Zero,cachedList=IntPtr.Zero,cachedParent=IntPtr.Zero,cachedHeader=IntPtr.Zero;uint sourcePid;bool monitoring,initializing,exit,hadFailure,staleSound,quickRetryUsed;int fails;
     readonly EventWaitHandle activateEvent;
     long scans,successfulReads,matchedRows,newImportant,alertCount,readMs;
     DateTime lastNotice=DateTime.MinValue;
@@ -53,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.1)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.2)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -164,7 +164,7 @@ sealed class MainForm:Form {
         var c=window.SelectedItem as WindowChoice;if(c==null){MessageBox.Show("Trend 963 penceresini seçin.");return;}
         if(mem==null)return;
         target=c.H;sourcePid=NativeReader.WindowPid(target);if(sourcePid==0){RefreshWindows();return;}
-        cachedList=cachedParent=cachedHeader=IntPtr.Zero;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=matchedRows=newImportant=alertCount=readMs=0;lastNotice=DateTime.MinValue;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
+        cachedList=cachedParent=cachedHeader=IntPtr.Zero;monitoring=true;fails=0;hadFailure=false;quickRetryUsed=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=matchedRows=newImportant=alertCount=readMs=0;lastNotice=DateTime.MinValue;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
         current.Rows.Clear();audit.Rows.Clear();lastSourceTime="—";lastSourceCount=0;
         currentInfo.Text=auditInfo.Text="Bu oturumda henüz başarılı okuma yok.";
         start.Enabled=refresh.Enabled=window.Enabled=false;stop.Enabled=true;
@@ -200,6 +200,13 @@ sealed class MainForm:Form {
         string detail=snapshot==null?error:(!String.IsNullOrEmpty(snapshot.Error)?snapshot.Error:"Eksik veya doğrulanamayan liste.");
         if(snapshot!=null)detail+=" ["+snapshot.ReadStage+"; "+snapshot.ReadMilliseconds+" ms]";
         if(timedOut||(snapshot!=null&&(snapshot.Error??"").StartsWith("Trend yavaş"))){Halt("Koruma: "+detail+" İzleme durduruldu; Trend kontrol edilmeli.",true);return;}
+        if(snapshot!=null&&snapshot.ListChanged&&NativeReader.CanRetryListChange(snapshot.ReadMilliseconds,quickRetryUsed)){
+            quickRetryUsed=true;
+            MarkSourceStale("Liste okuma sırasında güncellendi");
+            next=DateTime.Now.AddSeconds(5);
+            UpdateSummary();SetHealth("Liste güncellendi — 5 saniye sonra tek tekrar okuma. "+detail,Color.DarkOrange);
+            return;
+        }
         if(snapshot==null||!String.IsNullOrEmpty(snapshot.Error)||snapshot.Rows==null||snapshot.Rows.Count!=snapshot.NativeCount||snapshot.ListHandle==0||snapshot.ParentHandle==0||snapshot.HeaderHandle==0||snapshot.SourcePid!=sourcePid){Failed(detail);return;}
         try{
             bool rebound=cachedList.ToInt64()!=snapshot.ListHandle||cachedParent.ToInt64()!=snapshot.ParentHandle||cachedHeader.ToInt64()!=snapshot.HeaderHandle;
@@ -209,7 +216,7 @@ sealed class MainForm:Form {
             matchedRows=snapshot.Rows.Count(x=>Rules.Kind(x)!="routine"&&Rules.Important(mem,Rules.Category(x),x.Module,x.Description));
             newImportant+=result.NewEntries.Count(x=>Rules.Visible(mem,x,false)&&x.Category!="Veri boşluğu");
             if((result.Baseline||result.Changed||result.NewCount>0)&&!SaveSettings())return;
-            fails=0;hadFailure=false;lastGood=now;successfulReads++;
+            fails=0;hadFailure=false;quickRetryUsed=false;lastGood=now;successfulReads++;
             lastSourceCount=snapshot.NativeCount;
             lastSourceTime=snapshot.Rows.Count>0?snapshot.Rows[0].Time:"Liste boş";
             if(snapshot.HiddenSource&&!lastSourceHidden){hiddenSince=now;hiddenFresh=false;staleSound=false;}
@@ -518,8 +525,10 @@ static class Program {
             Check(parsed.Count==100&&parsed[0].Id==next.Id&&parsed[99].Id==old.Id&&enumerations==2&&rowReads==103,"single 100-row scan plus two anchors");
             bool raceRejected=false;enumerations=0;
             var shifted=(object[])full.Clone();shifted[1]=again;
-            try{NativeReader.ReadRows(100,101,()=>++enumerations==1?full:shifted,item=>item as EventRow,()=>101,()=>{},phase=>{});}catch(InvalidOperationException){raceRejected=true;}
+            try{NativeReader.ReadRows(100,101,()=>++enumerations==1?full:shifted,item=>item as EventRow,()=>101,()=>{},phase=>{});}catch(NativeReader.ListChangedException){raceRejected=true;}
             Check(raceRejected,"same-size rolling list head change rejected");
+            Check(NativeReader.CanRetryListChange(456,false)&&!NativeReader.CanRetryListChange(456,true)&&!NativeReader.CanRetryListChange(2000,false),"one fast retry only for list race");
+            Check(Storage.Deserialize<Snapshot>(Storage.Serialize(new Snapshot{ListChanged=true,ReadMilliseconds=456})).ListChanged,"worker identifies list change");
             bool incompleteRejected=false;
             try{NativeReader.ReadRows(100,101,()=>full.Take(100).ToArray(),item=>item as EventRow,()=>101,()=>{},phase=>{});}catch(InvalidOperationException){incompleteRejected=true;}
             Check(incompleteRejected,"incomplete list rejected");
@@ -682,6 +691,35 @@ static class Program {
             Check(Rules.ConfirmedNewPrefix(new List<string>{"a","b","c"},new List<string>{"x","b","y"})==0,"no trustworthy overlap never replays");
             Check(Rules.ConfirmedNewPrefix(new List<string>{"a","b","c","d"},new List<string>{"z","a","b","c"})==1,"full rolling window with head insertion");
             Check(Rules.ConfirmedNewPrefix(new List<string>{"a","b","c"},new List<string>{"a","b","c"})==0,"identical snapshot no arrivals");
+            // 0.5.2 accepted source-confirmed OCCURRED even with an unfamiliar point name.
+            // Regression: do not require an equipment prefix or a guessed suffix.
+            var m8=new Memory();Rules.Apply(m8,new List<EventRow>(),t);
+            var broadRows=new List<EventRow>{
+                Sample("2026-12-29 12:20:01","KS-DEMO ASP-2 EL","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:02","KS-DEMO VANT-3 F2","DIGIN OFF OCCURRED"),
+                Sample("2026-12-29 12:20:03","DEMO-POINT-44","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:04","DEMO-POINT-45","CUSTOM OCCURRED"),
+                Sample("2026-12-29 12:20:05","EF-DEMO-03 X","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:06","KS-DEMO ASP-2 FK Feedback","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:07","KS-DEMO ASP-2 Start Stop","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:08","DEMO-POINT-46","HIGH VALUE OCCURRED"),
+                Sample("2026-12-29 12:20:09","KS-DEMO Filtre Kirlilik","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:10","KS-DEMO IGK Pompa","DIGIN ON OCCURRED"),
+                Sample("2026-12-29 12:20:11","963 Supervisor","Internetwork DEMO Deaf Ethernet Node OCCURRED")
+            };
+            var restored=Rules.Apply(m8,broadRows,t.AddMinutes(21));
+            Check(restored.Alerts.Count==5&&restored.Alerts.All(x=>broadRows.Take(5).Any(y=>y.Module==x.Module)),"original confirmed alarm coverage, nuisance exceptions only");
+            Check(Rules.Apply(m8,broadRows,t.AddMinutes(22)).Alerts.Count==0,"no historical replay after profile change");
+            var priorFiltered=new Memory();Rules.Apply(priorFiltered,new List<EventRow>(),t);
+            var earlier=Sample("2026-12-29 12:19:00","KS-DEMO ASP-9 EL","DIGIN ON OCCURRED");
+            // Emulate a 0.6.1 saved incident that was made active without ever notifying.
+            Rules.Apply(priorFiltered,new List<EventRow>{earlier},t.AddMinutes(19));
+            priorFiltered.Incidents[Rules.Key(earlier)].LastAudibleDay=null;
+            priorFiltered.Log[0].Result="Belirlenen kapsam dışı — sessiz";
+            Check(Rules.Apply(priorFiltered,new List<EventRow>{earlier},t.AddMinutes(20)).Alerts.Count==0,"old filtered event remains silent");
+            var fresh=Sample("2026-12-29 12:21:00","KS-DEMO ASP-9 EL","DIGIN ON OCCURRED");
+            Check(Rules.Apply(priorFiltered,new List<EventRow>{fresh,earlier},t.AddMinutes(21)).Alerts.Count==1,"new arrival previously filtered can alert");
+            Check(Rules.Apply(priorFiltered,new List<EventRow>{fresh,earlier},t.AddMinutes(22)).Alerts.Count==0,"recovered event alerts once");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");

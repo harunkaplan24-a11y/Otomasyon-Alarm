@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.1)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.2)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -88,3 +88,10 @@ Klima santralinin ASP (aspiratör) ve VANT/VNT (vantilatör) gerçek arıza/alar
 Normal HIGH VALUE / LOW VALUE ölçüm olayları artık sesli veya önemli alarm görünümüne dahil edilmez; yalnız Trend okuma denetiminde sessiz görünür. Açık ARIZA, DONMA, TIMEOUT, FK alarmı ve benzeri gerçekten arızayı belirten nokta etiketleri, sayısal eşik olarak kodlanmış olsa bile gerçek arıza kapsamında kalır. Filtre ve IGK pompa hariç tutulur. Bu değişiklik genel depo/tesis HIGH/LOW olaylarını da susturur; ayrı %92 depo değeri ölçümü hâlâ mevcut değildir.
 
 Trend bazen aynı dakika içinde üretilen ayrı OCCURRED/CLEARED olaylarına aynı metin ve cihaz saatini verir. Önceki güvenilir listeyle ortak sıra karşılaştırılarak yeni eklenen satırlar ayırt edilir. Sadece aynı fanın doğrulanmış yeni gelen alarm/reset/clear olayları için kimliği aynı olsa bile işlem yapılabilir; mevcut reset/clear tek seferlik yeniden uyarı koşulları aynen uygulanır. Aynı liste yeniden okunursa veya güvenilir ortak sıra yoksa eski kayıtlar yeniden çalınmaz. Kayıt saati dışında hiçbir fark olmayan ve sırası doğrulanamayan olaylar güvenilir biçimde ayırt edilemez. Son okuma denetimi önceki bilinen kaydın ilk kararını da gösterebilir; eski hafıza silinmez. Bot saha ekipmanına müdahale etmez.
+
+
+## 0.6.2 — 0.5.2 alarm kapsamını geri getirir
+
+Kullanıcının çalışan EXE dosyası 0.5.2 olarak doğrulandı. O sürümdeki yapılandırılmış OCCURRED/CLEARED olaylarını ekipman adı/kodu kısıtlaması olmadan tanıma yaklaşımı geri getirildi. Ekipman adı yalnız grubu belirler. Sıradan HIGH/LOW ölçümleri, filtre/HEPA, IGK pompası, normal durum/komut/geri besleme, kayıt ve tekrarlayan genel 963 Supervisor Deaf Ethernet Node mesajları sessizdir. Açık arıza noktası sayısal olarak kodlansa bile arıza olarak kabul edilir. Gerçek OCCURRED olup tanınmayan nokta adları da artık kapsam içindedir; sahaya özgü başka istenmeyen yapılandırılmış alarm varsa yalnız o kayıt türü ayrıca hariç tutulabilir. Eski hafıza ve ASP/VANT reset/clear sonrası yeniden alarm kuralları korunur. Önceki filtreyle yanlışlıkla aktif fakat sessiz kaydedilmiş bir olay için sadece aynı kaynaktan doğrulanmış yeni farklı OCCURRED satırı bir kez bildirilir; eski satırlar yeniden çalınmaz.
+
+Hızlı (2 saniyeden kısa) tutarlılık kontrolünde listenin okuma sırasında değiştiği kesinleşirse, hatalı/eksik veri işlenmeden 5 saniye sonra yalnız bir tekrar denenir. Normal 45 saniye okuma aralığı, tek tam tarama, yavaşlık/zaman aşımı koruması ve gerçek hata sonrası 90 saniye bekleme korunur. Ardışık tekrar da başarısızsa olağan hata koruması uygulanır. Gerçek Trend performansı, ses çıkışı ve canlı olaylar saha bilgisayarında ayrıca doğrulanmalıdır. Bu yardımcı yazılım ana alarm sisteminin yerine geçmez.

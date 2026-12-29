@@ -121,6 +121,14 @@ internal static class NativeReader {
         return a;
     }
     internal const int ReadBudgetSeconds=10, WorkerTimeoutSeconds=13, PollSeconds=45, RetrySeconds=90;
+    internal sealed class ListChangedException : InvalidOperationException {
+        internal ListChangedException(string message):base(message){}
+    }
+    // Only one short retry following a fast, proven in-flight list change.
+    // Slow reads and Windows/access failures retain the existing protection.
+    internal static bool CanRetryListChange(long elapsedMs,bool used){
+        return !used&&elapsedMs>=0&&elapsedMs<2000;
+    }
     static void Budget(Stopwatch watch){
         if(watch.Elapsed.TotalSeconds>=ReadBudgetSeconds)throw new InvalidOperationException("Trend yavaş yanıt veriyor; koruma amacıyla izleme durdurulmalı.");
     }
@@ -146,10 +154,10 @@ internal static class NativeReader {
     // The previous partial AccessibleChildren(start>0,count=1) path is not used.
     internal static List<EventRow> ReadRows(int count,int children,Func<object[]> enumerate,Func<object,EventRow> read,Func<int> childCount,Action guard,Action<string> stage){
         var result=new List<EventRow>();int first=-1,last=-1;
-        if(children<count||children>count+4)throw new InvalidOperationException("Liste satır sayısı değişti ("+children+"/"+count+").");
+        if(children<count||children>count+4)throw new ListChangedException("Liste satır sayısı değişti ("+children+"/"+count+").");
         stage("MSAA tam liste");
         var values=enumerate();
-        if(values.Length!=children)throw new InvalidOperationException("MSAA liste uzunluğu değişti.");
+        if(values.Length!=children)throw new ListChangedException("MSAA liste uzunluğu değişti.");
         for(int i=0;i<values.Length;i++){
             guard();stage("MSAA satır "+(i+1)+"/"+children);
             var row=read(values[i]);if(row==null)continue;
@@ -157,16 +165,16 @@ internal static class NativeReader {
         }
         if(result.Count!=count)throw new InvalidOperationException("Beklenen "+count+" satırın "+result.Count+" tanesi okundu; eksik veri işlenmedi.");
         stage("Liste tutarlılığı");guard();
-        if(childCount()!=children)throw new InvalidOperationException("Okuma sırasında liste değişti.");
+        if(childCount()!=children)throw new ListChangedException("Okuma sırasında liste değişti.");
         if(count>0){
             // Some MSAA providers do not reliably support partial, nonzero-offset enumeration.
             // Repeat the previously working zero-offset enumeration, but fetch only two row texts.
             var fresh=enumerate();
-            if(fresh.Length!=children)throw new InvalidOperationException("Liste doğrulama uzunluğu değişti.");
+            if(fresh.Length!=children)throw new ListChangedException("Liste doğrulama uzunluğu değişti.");
             foreach(int i in count==1?new[]{first}:new[]{first,last}){
                 guard();var row=read(fresh[i]);var expected=i==first?result[0]:result[result.Count-1];
                 if(row==null||row.Id!=expected.Id||row.Priority!=expected.Priority)
-                    throw new InvalidOperationException("Okuma sırasında liste değişti; sonraki turda tekrar okunacak.");
+                    throw new ListChangedException("Okuma sırasında liste değişti; sonraki turda tekrar okunacak.");
             }
         }
         guard();return result;
@@ -202,13 +210,15 @@ internal static class NativeReader {
             if(count<0||count>100)throw new InvalidOperationException("Beklenmeyen Incoming Alarms satır sayısı: "+count);
             var rows=Once(h,count,watch,stage);
             stage("Son kaynak doğrulaması");
-            if(Query(h,0x1004).ToInt64()!=count||!SameControl(h,parent,header,process))
+            if(!SameControl(h,parent,header,process))
                 throw new InvalidOperationException("Okuma sırasında kaynak liste değişti.");
+            if(Query(h,0x1004).ToInt64()!=count)
+                throw new ListChangedException("Okuma sırasında satır sayısı değişti.");
             Budget(watch);
             s.Rows=rows;s.NativeCount=count;s.HiddenSource=!IsWindowVisible(h);s.ReadAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             s.ListHandle=h.ToInt64();s.ParentHandle=parent.ToInt64();s.HeaderHandle=header.ToInt64();s.SourcePid=process;
             stage("Tamamlandı");return s;
-        }catch(Exception ex){s.Error=ex.Message;s.Rows.Clear();return s;}
+        }catch(Exception ex){s.Error=ex.Message;s.ListChanged=ex is ListChangedException;s.Rows.Clear();return s;}
         finally{s.ReadMilliseconds=watch.ElapsedMilliseconds;}
     }
 }
