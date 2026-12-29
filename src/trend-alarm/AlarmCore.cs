@@ -44,6 +44,12 @@ public sealed class Incident {
     public string Priority {get;set;}
     public string Category {get;set;}
     public long LastSeen {get;set;}
+    public bool FanClearedRearm {get;set;}
+    public string FanResetUsed {get;set;}
+}
+public sealed class FanReset {
+    public string EventId {get;set;}
+    public long SeenAt {get;set;}
 }
 public sealed class Entry {
     public string Time {get;set;}
@@ -66,12 +72,13 @@ public sealed class Memory {
     public string SoundName {get;set;}
     public Dictionary<string,long> Seen {get;set;}
     public Dictionary<string,Incident> Incidents {get;set;}
+    public Dictionary<string,FanReset> FanResets {get;set;}
     public List<string> LastSnapshot {get;set;}
     public List<Entry> Log {get;set;}
     public string LastRead {get;set;}
     public string LastNew {get;set;}
     public string SoundPath {get;set;}
-    public Memory(){Version=1;DailyQuiet=true;Seen=new Dictionary<string,long>();Incidents=new Dictionary<string,Incident>();LastSnapshot=new List<string>();Log=new List<Entry>();}
+    public Memory(){Version=1;DailyQuiet=true;Seen=new Dictionary<string,long>();Incidents=new Dictionary<string,Incident>();FanResets=new Dictionary<string,FanReset>();LastSnapshot=new List<string>();Log=new List<Entry>();}
 }
 public sealed class Result {
     public bool Baseline, Gap, Changed;
@@ -126,6 +133,7 @@ internal static class Rules {
         return "Alarm";
     }
     public static void EnsureFilters(Memory mem){
+        if(mem.FanResets==null)mem.FanResets=new Dictionary<string,FanReset>();
         if(mem.FilterVersion>=3)return;
         // New focused profile. Keep every previously saved record and incident intact.
         mem.IncludeValues=false;mem.IncludeCommunication=false;mem.IncludeOther=false;
@@ -152,6 +160,33 @@ internal static class Rules {
     }
     static bool IsBareFanPoint(string m){
         return Has(m,@"\b(ASP(?:IRATOR)?|VNT|VANT(?:ILATOR)?|VENTILATOR|FAN)\s*[-_ ]?\s*\d+\s*$");
+    }
+    static bool IsAhuFan(string m){
+        return IsAhu(m)&&Has(m,@"\b(ASP(?:IRATOR)?|VNT|VANT(?:ILATOR)?|VENTILATOR)(?=\b|[-_]|\d)");
+    }
+    // Reset correlation requires the SAME site, LAN, controller, AHU prefix and numbered fan.
+    // ASP. F2 and ASP-2 share a key; VANT-2 is deliberately a different key.
+    static string FanKey(EventRow row){
+        string m=Plain(row.Module);
+        if(!IsAhuFan(m))return "";
+        var match=Regex.Match(m,@"\b(ASP(?:IRATOR)?|VNT|VANT(?:ILATOR)?|VENTILATOR)\.?\s*[-_ ]?\s*(?:F\s*[-_ ]?\s*)?(\d+)\b",RegexOptions.CultureInvariant);
+        if(!match.Success)return "";
+        string prefix=Regex.Replace(m.Substring(0,match.Index).Trim(' ','-','_'),@"[\s_-]+","-");
+        int index;
+        if(prefix.Length==0||!Int32.TryParse(match.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out index))return "";
+        string fan=match.Groups[1].Value.StartsWith("ASP")?"ASP":"VANT";
+        return Hash(Normal(row.Site)+"|"+Normal(row.Lan)+"|"+Normal(row.Controller)+"|"+prefix+"|"+fan+"|"+index.ToString(CultureInfo.InvariantCulture));
+    }
+    static bool IsFanResetCommand(EventRow row){
+        string m=Plain(row.Module),d=Plain(row.Description);
+        return IsAhuFan(m)&&Has(m,@"\bRESET\b")&&
+            (d.StartsWith("[REMOTE COMMAND")||d.StartsWith("REMOTE COMMAND"));
+    }
+    static bool IsRearmableFanAlarm(Memory mem,EventRow row){
+        string m=Plain(row.Module),d=Plain(row.Description);
+        return IsAhuFan(m)&&!IsHeater(m)&&Important(mem,Category(row),row.Module,row.Description)&&
+            (Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")||ExplicitFault(m+" "+d)||
+                (IsFk(m)&&Has(m+" "+d,@"\b(HATA\w*|ERROR\w*)\b")));
     }
     static bool IsAdministrative(string d){
         return d.StartsWith("[REMOTE COMMAND")||d.StartsWith("REMOTE COMMAND")||Has(d,@"^USER HAS LOGGED (IN|OUT)\b");
@@ -292,7 +327,16 @@ internal static class Rules {
             }
             mem.Seen[id]=now.Ticks;result.NewCount++;
             string kind=Kind(row),cat=Category(row);
-            if(kind=="routine"){result.Decisions[id]="Rutin — ses yok";continue;}
+            if(kind=="routine"){
+                string fanKey=IsFanResetCommand(row)?FanKey(row):"";
+                if(fanKey.Length>0){
+                    // Remember the command, but never declare that a reset succeeded or cleared a fault.
+                    // Only a NEW alarm record for this exact fan may consume it.
+                    mem.FanResets[fanKey]=new FanReset{EventId=id,SeenAt=now.Ticks};
+                    result.Decisions[id]="Fan reset kaydı — yeni arıza bekleniyor; ses yok";
+                }else result.Decisions[id]="Rutin — ses yok";
+                continue;
+            }
             var entry=new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat,Priority=row.Priority};
             if(kind=="review"){
                 entry.Category="İncelenecek olay";entry.Result=result.Baseline?"Başlangıç kaydı":"İncele";
@@ -308,15 +352,34 @@ internal static class Rules {
                     incident=new Incident();mem.Incidents[key]=incident;
                 }
                 incident.Module=row.Module;incident.Controller=row.Controller;incident.Description=row.Description;incident.Category=cat;incident.Priority=row.Priority;incident.LastTime=row.Time;incident.LastSeen=now.Ticks;
+                bool rearmableFan=IsRearmableFanAlarm(mem,row);
                 if(kind=="clear"){
                     incident.Active=false;
+                    if(rearmableFan)incident.FanClearedRearm=true;
                     entry.Result="Düzeldi (CLEARED)";
                 }else{
                     bool wasActive=incident.Active;incident.Active=true;
+                    bool afterClear=rearmableFan&&incident.FanClearedRearm;
+                    bool afterReset=false;
+                    if(rearmableFan&&kind=="on"){
+                        string fanKey=FanKey(row);FanReset marker;
+                        if(fanKey.Length>0&&mem.FanResets.TryGetValue(fanKey,out marker)&&
+                            marker!=null&&!String.IsNullOrEmpty(marker.EventId)&&marker.SeenAt>=now.AddDays(-14).Ticks&&
+                            marker.EventId!=incident.FanResetUsed){
+                            afterReset=true;
+                            incident.FanResetUsed=marker.EventId;
+                        }
+                    }
+                    // A clear/reset is a one-shot rearm for each distinct incident, not repeated polling.
+                    incident.FanClearedRearm=false;
                     if(result.Baseline){
                         DateTime t;
                         if(TimeOf(row.Time,out t)&&Day(t)==today)incident.LastAudibleDay=today;
                         entry.Result="Başlangıç — sessiz";
+                    }else if(rearmableFan&&(afterClear||afterReset)&&kind=="on"){
+                        incident.LastAudibleDay=today;
+                        entry.Result=afterReset?"Reset sonrası yeniden alarm":"Düzeldikten sonra yeniden alarm";
+                        result.Alerts.Add(entry);
                     }else if(wasActive)entry.Result="Devam ediyor — sessiz";
                     else if(!Important(mem,cat,row.Module,row.Description))entry.Result="Belirlenen kapsam dışı — sessiz";
                     else if(mem.DailyQuiet&&incident.LastAudibleDay==today)entry.Result="Bugün bildirildi — sessiz";
@@ -343,6 +406,7 @@ internal static class Rules {
         foreach(string key in mem.Seen.Where(p=>p.Value<seenCutoff&&!current.Contains(p.Key)).Select(p=>p.Key).ToArray())mem.Seen.Remove(key);
         if(mem.Seen.Count>20000)foreach(string key in mem.Seen.Where(p=>!current.Contains(p.Key)).OrderBy(p=>p.Value).Take(mem.Seen.Count-20000).Select(p=>p.Key).ToArray())mem.Seen.Remove(key);
         foreach(string key in mem.Incidents.Where(p=>!p.Value.Active&&p.Value.LastSeen<cutoff).Select(p=>p.Key).ToArray())mem.Incidents.Remove(key);
+        foreach(string key in mem.FanResets.Where(p=>p.Value==null||p.Value.SeenAt<cutoff).Select(p=>p.Key).ToArray())mem.FanResets.Remove(key);
         return result;
     }
 }

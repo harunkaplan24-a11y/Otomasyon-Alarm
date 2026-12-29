@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.9)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.0)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -76,3 +76,8 @@ GitHub otomatik testi gerçek saha bağlantısı, sesin duyulması veya canlı T
 ## 0.5.9 — Aspiratör ve ölçüm uyarısı ayrımı
 
 Sahada istenmeyen "Üfleme V — HIGH VALUE OCCURRED" örneği nedeniyle üfleme/emiş debisi (V, VA, VAV, debi) ölçümlerinin HIGH/LOW olayları, açık arıza/alarm/donma/timeout ifadesi yoksa sesli kapsamdan çıkarıldı. Diğer HIGH/LOW olayları ve önceki ekipman kapsamı korunur. ASP, aspiratör, vantilatör ve fan için gerçek arıza ifadeleri veya çıplak fan koduna ait yapılandırılmış dijital alarm tanınır. FK/VFD alarmı ve hatası, ASP/VANT üzerinde çıplak FK koduna ait yapılandırılmış dijital alarm, donma/donma alarmı ve elektrikli ısıtıcı alarmı kapsamdadır. Start/stop, FK geri besleme ölçümleri, normal durumlar ve reset/uzaktan işletme komutları alarm sayılmaz. Son okuma denetiminde hariç bırakma nedeni görülebilir; yerel örnek alarm testi aspiratör arızasıyla çalışır. Bilinen önceki kayıtlar ve aynı gün tekrarları sessiz kalır. Gerçek Trend aspiratör alarm etiketinin saha kaydıyla eşleşmesi ayrıca doğrulanmalıdır.
+
+
+## 0.6.0 — ASP/VANT reset sonrası yeniden alarm
+
+Klima santralinin ASP (aspiratör) ve VANT/VNT (vantilatör) gerçek arıza/alarm olayları için özel yeniden etkinleştirme kuralı: aynı kayıt ve devam eden arıza sessizdir; gerçek CLEARED sonrasında gelen yeni OCCURRED aynı gün olsa bile yeni sesli/görsel uyarı üretir. Numaralı ASP/VANT noktasına gönderilen uzaktan reset komutunun kendi kaydı sessiz kalır ve cihazı düzeldi kabul etmez. Aynı site, LAN, kontrolör, klima santrali ve fan numarasına ait sonraki farklı gerçek OCCURRED, reset işaretini o arıza türü için bir kere tüketir ve tekrar bildirime izin verir. VNT/VANT ve ASP. F2/ASP-2 gibi numaralı etiketler eşleştirilir; belirsiz kimliklerde reset eşleştirmesi yapılmaz. Reset göstergeleri ve tüketim durumu JSON'da saklanır; 14 günden eski reset göstergeleri temizlenir. Günlük susturma diğer ekipmanlar için aynen korunur. Gerçek arıza yaratılmadan sentetik kayıtlarla test edilir. Trend'in üretmediği veya okuma aralığında kaçırılan olaylar yeniden oluşturulamaz.

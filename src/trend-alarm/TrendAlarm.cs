@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.9.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.0.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -53,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.9)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.0)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -70,6 +70,7 @@ sealed class MainForm:Form {
         tray.BalloonTipClicked+=delegate{ShowPanel();};
         start.Click+=delegate{Begin();};stop.Click+=delegate{Halt("İzleme durduruldu.",false);};refresh.Click+=delegate{RefreshWindows();};soundTest.Click+=delegate{TestNotice();};
         soundPick.Click+=delegate{PickSound();};openFolder.Click+=delegate{try{Directory.CreateDirectory(folder);Process.Start("explorer.exe",folder);}catch(Exception ex){MessageBox.Show(ex.Message);}};
+        healthTip.SetToolTip(daily,"Aynı gün aynı alarmı susturur. ASP/VANT gerçek düzelme veya reset sonrası yeni OCCURRED istisnadır.");
         daily.CheckedChanged+=delegate{if(!initializing&&mem!=null){mem.DailyQuiet=daily.Checked;SaveSettings();}};
         sounds.SelectedIndexChanged+=delegate{if(!initializing&&mem!=null){var c=sounds.SelectedItem as SoundChoice;if(c!=null){SaveSound(c.Path,c.Name);}}};
         tick.Tick+=delegate{if(activateEvent.WaitOne(0))ShowPanel();Poll();};FormClosing+=OnClose;
@@ -108,7 +109,7 @@ sealed class MainForm:Form {
     }
     void UpdateNote(){
         if(mem==null)return;
-        note.Text="45 sn korumalı salt okunur izleme • Eski ve tekrar eden alarmlar sessiz • %92 depo takibi ayrı";
+        note.Text="45 sn salt okunur izleme • ASP/VANT reset veya düzelme sonrası yeniden uyarı • %92 depo takibi ayrı";
         note.ForeColor=Color.DimGray;
         if(!String.IsNullOrWhiteSpace(mem.SoundPath)&&!File.Exists(mem.SoundPath))
             SetAudioStatus("Seçili ses: "+SelectedSound()+" — dosya bulunamadı; yeniden ses seçin.",true);
@@ -309,7 +310,7 @@ sealed class MainForm:Form {
         try{
             log.Rows.Clear();foreach(var e in mem.Log.Where(x=>Rules.Visible(mem,x,false)).Take(500)){
                 int index=log.Rows.Add(e.Time,e.Module,e.Description,e.Controller,e.Category,e.Result);
-                if((e.Result??"").StartsWith("Yeni alarm")|| (e.Result??"").StartsWith("Uyarı ("))log.Rows[index].DefaultCellStyle.ForeColor=Color.Firebrick;
+                if((e.Result??"").StartsWith("Yeni alarm")||(e.Result??"").StartsWith("Uyarı (")||(e.Result??"").Contains("yeniden alarm"))log.Rows[index].DefaultCellStyle.ForeColor=Color.Firebrick;
                 if((e.Result??"").StartsWith("Düzeldi"))log.Rows[index].DefaultCellStyle.ForeColor=Color.SeaGreen;
             }
             active.Rows.Clear();foreach(var i in mem.Incidents.Values.Where(x=>Rules.Visible(mem,x,false)).OrderByDescending(x=>x.LastSeen)){
@@ -619,6 +620,42 @@ static class Program {
             Check(priorities.Alerts.Count==7&&priorities.Alerts.All(x=>!x.Module.Contains("Feedback")),"ASP VANT FK frost heater priority and silent feedback");
             Check(Rules.FocusGroup(priorityRows[2].Module,priorityRows[2].Description)=="FK alarmı","bare fan FK digital alarm");
             Check(Rules.Scope(priorityRows[5])=="Hariç: FK geri besleme","FK feedback measurement excluded");
+            // User-requested rearm exception: a fan reset never clears or alerts by itself.
+            // Only a distinct real subsequent OCCURRED for the same fan bypasses daily silence.
+            var m6=new Memory();Rules.Apply(m6,new List<EventRow>(),t);
+            var feed=new List<EventRow>();int minute=0;
+            Func<EventRow,Result> ingest=ev=>{feed.Insert(0,ev);return Rules.Apply(m6,feed,t.AddMinutes(++minute));};
+            var firstAsp=Sample("2026-12-29 12:00:01","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");
+            var firstVant=Sample("2026-12-29 12:00:02","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED");
+            var otherController=Sample("2026-12-29 12:00:03","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");otherController.Controller="Other demo controller";
+            Check(ingest(firstAsp).Alerts.Count==1&&ingest(firstVant).Alerts.Count==1&&ingest(otherController).Alerts.Count==1,"initial distinct fan alerts");
+            Check(ingest(Sample("2026-12-29 12:00:04","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED")).Alerts.Count==0,"ongoing fan duplicate silent");
+            var resetAsp=Sample("2026-12-29 12:00:05","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
+            var resetResult=ingest(resetAsp);
+            Check(resetResult.Alerts.Count==0&&m6.Incidents[Rules.Key(firstAsp)].Active&&m6.FanResets.Count==1&&resetResult.Decisions[resetAsp.Id].Contains("yeni arıza bekleniyor"),"reset only rearms, does not clear or alert");
+            Check(Rules.Apply(m6,feed,t.AddMinutes(++minute)).Alerts.Count==0,"historical alarm visible after reset does not re-alert");
+            string rearmFile=Path.Combine(dir,"rearm.json");Storage.Save(rearmFile,m6);m6=Storage.Load(rearmFile);
+            Check(ingest(Sample("2026-12-29 12:00:06","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED")).Alerts.Count==0,"asp reset cannot rearm vant");
+            var otherAgain=Sample("2026-12-29 12:00:07","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");otherAgain.Controller="Other demo controller";
+            Check(ingest(otherAgain).Alerts.Count==0,"asp reset cannot rearm other controller");
+            var reFault=ingest(Sample("2026-12-29 12:00:08","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED"));
+            Check(reFault.Alerts.Count==1&&reFault.Alerts[0].Result=="Reset sonrası yeniden alarm","same-day re-fault after persisted reset");
+            Check(ingest(Sample("2026-12-29 12:00:09","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED")).Alerts.Count==0,"one-shot reset consumed");
+            Check(ingest(Sample("2026-12-29 12:00:10","KS-DEMO ASP-2 Arıza","DIGIN ON CLEARED")).Alerts.Count==0,"fan clearance silent");
+            var afterClear=ingest(Sample("2026-12-29 12:00:11","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED"));
+            Check(afterClear.Alerts.Count==1&&afterClear.Alerts[0].Result=="Düzeldikten sonra yeniden alarm","same-day real clearance rearms fan");
+            Check(ingest(Sample("2026-12-29 12:00:12","KS-DEMO VNT-2 ARIZA RESET","[Remote command by DEMO] Write")).Alerts.Count==0,"vant reset silent");
+            Check(ingest(Sample("2026-12-29 12:00:13","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED")).Alerts.Count==1,"VNT/VANT aliases and FK alarm rearmed");
+            Check(ingest(Sample("2026-12-29 12:00:14","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED")).Alerts.Count==0,"rearmed vant does not repeat");
+            // The generic same-day rule is not relaxed for other equipment.
+            Check(ingest(Sample("2026-12-29 12:00:15","KS-DEMO Donma","DIGIN ON OCCURRED")).Alerts.Count==1,"first nonfan fault");
+            Check(ingest(Sample("2026-12-29 12:00:16","KS-DEMO Donma","DIGIN ON CLEARED")).Alerts.Count==0,"nonfan cleared");
+            Check(ingest(Sample("2026-12-29 12:00:17","KS-DEMO Donma","DIGIN ON OCCURRED")).Alerts.Count==0,"nonfan same-day rule preserved");
+            // Alternative real-world fan notation shares the reset identity, but remains a distinct FK fault point.
+            Check(ingest(Sample("2026-12-29 12:00:18","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==1,"named FK fault initially alerted");
+            Check(ingest(Sample("2026-12-29 12:00:19","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write")).Alerts.Count==0,"second reset silent");
+            Check(ingest(Sample("2026-12-29 12:00:20","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==1,"ASP. F2 and ASP-2 reset aliases");
+            Check(ingest(Sample("2026-12-29 12:00:21","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==0,"second alias fault remains one-shot");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");
