@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.1.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -53,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.0)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.1)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -562,34 +562,34 @@ static class Program {
                 Sample("29 Aralık 2026 Salı 12:04:00","DEMO Durum","DIGIN ON OCCURRED")
             };
             var important=Rules.Apply(m3,testRows,t.AddMinutes(17));
-            Check(important.Alerts.Count==9,"focused alarm count: "+important.Alerts.Count);
+            Check(important.Alerts.Count==6,"focused alarm count: "+important.Alerts.Count);
             Check(important.Alerts.Any(x=>Rules.FocusGroup(x.Module,x.Description)=="Elektrikli ısıtıcı"),"electric heater timeout and fault");
             Check(important.Alerts.Any(x=>Rules.FocusGroup(x.Module,x.Description)=="Egzoz fanı"),"exhaust fan");
-            Check(m3.Log.Count==14&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==9&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==14,"filtered records retained, all view");
-            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==9,"active filtered");
+            Check(m3.Log.Count==14&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==6&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==14,"filtered records retained, all view");
+            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==6,"active filtered");
             Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 IGK Pompa Arıza","DIGIN ON OCCURRED"),"explicit pump exclusion");
             foreach(string label in new[]{"CH-TM-DEMO Chiller Arıza","KULE-1 FAN-1 Arıza","GEN-01 Arıza","ABS CH-DEMO Alarm","HEX-TM-DEMO Alarm","AKT-1 Alarm","ACT-TM-DEMO Alarm","YANGIN HATTI BASINCI","KULLANIM SUYU DEPOSU","BJ-TM-DEMO Buhar Jen Alarm"}){
-                Check(Rules.FocusGroup(label,"HIGH VALUE OCCURRED")=="Ana tesis","main plant alias: "+label);
+                Check(Rules.FocusGroup(label+" Arıza","DIGIN ON OCCURRED")=="Ana tesis","main plant alias: "+label);
             }
             Check(Rules.FocusGroup("DEMO ELK ISITICI","TIMEOUT")=="Elektrikli ısıtıcı","unstructured explicit timeout");
             Check(Rules.FocusGroup("KS-DEMO-01 Arıza","Automatic data recording OK")=="","fault named point routine not inferred");
             Check(Rules.FocusGroup("KS-DEMO-01 Arıza Yok","DIGIN ON OCCURRED")=="","negative state");
             m3.IncludeOther=true;Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 Filtre Arıza","DIGIN ON OCCURRED"),"filter exclusion even with opt-in");
             m3.IncludeOther=false;m3.IncludeValues=true;
-            Check(Rules.Important(m3,"Yüksek değer","DEMO Ölçüm","HIGH VALUE OCCURRED"),"high value even with unknown equipment label");
-            Check(Rules.Important(m3,"Düşük değer","DEMO Ölçüm","LOW VALUE OCCURRED"),"low value even with unknown equipment label");
+            Check(!Rules.Important(m3,"Yüksek değer","DEMO Ölçüm","HIGH VALUE OCCURRED"),"ordinary high value silent");
+            Check(!Rules.Important(m3,"Düşük değer","DEMO Ölçüm","LOW VALUE OCCURRED"),"ordinary low value silent");
             Check(Rules.Important(m3,"Arıza","MH-K1-DEMO Neml-2 Arıza","DIGIN ON OCCURRED"),"explicit fault without equipment prefix");
             Check(!Rules.Important(m3,"Yüksek değer","KS-DEMO Filtre Kirlilik","HIGH VALUE OCCURRED"),"filter limit excluded");
             Check(!Rules.Important(m3,"Düşük değer","KS-DEMO IGK Pompa","LOW VALUE OCCURRED"),"IGK pump limit excluded");
-            Check(Rules.Observed(m3,testRows,important,true).Count==9&&Rules.Observed(m3,testRows,important,false).Count==14,"current important and exact source view");
+            Check(Rules.Observed(m3,testRows,important,true).Count==6&&Rules.Observed(m3,testRows,important,false).Count==14,"current important and exact source view");
             var repeated=Rules.Apply(m3,testRows,t.AddMinutes(18));
-            Check(repeated.Alerts.Count==0&&Rules.Observed(m3,testRows,repeated,true).Count==9&&Rules.Observed(m3,testRows,repeated,true).All(x=>x.Result.Contains("Önceden işlendi")),"already-known important records visible without repeat audio");
+            Check(repeated.Alerts.Count==0&&Rules.Observed(m3,testRows,repeated,true).Count==6&&Rules.Observed(m3,testRows,repeated,true).All(x=>x.Result.Contains("Önceden işlendi")),"already-known important records visible without repeat audio");
             var unknownFault=Sample("29 Aralık 2026 Salı 12:19:00","MH-K1-DEMO Neml-2 Arıza","DIGIN ON OCCURRED");
             var unknownHigh=Sample("29 Aralık 2026 Salı 12:19:01","DEMO Ölçüm","HIGH VALUE OCCURRED");
             var unknownLow=Sample("29 Aralık 2026 Salı 12:19:02","DEMO Ölçüm","LOW VALUE OCCURRED");
             var expandedRows=new[]{unknownLow,unknownHigh,unknownFault}.Concat(testRows).ToList();
             var expanded=Rules.Apply(m3,expandedRows,t.AddMinutes(19));
-            Check(expanded.Alerts.Count==3&&Rules.Observed(m3,expandedRows,expanded,true).Count==12,"new broad high/low and explicit fault alerted");
+            Check(expanded.Alerts.Count==1&&Rules.Observed(m3,expandedRows,expanded,true).Count==7,"only explicit fault alerted, high/low silent");
             var m4=new Memory();Rules.Apply(m4,new List<EventRow>(),t);
             var wrong=Sample("29 Aralık 2026 Salı 15:42:00","MH-ZK-DEMO Üfleme V","HIGH VALUE OCCURRED");
             var reset=Sample("29 Aralık 2026 Salı 15:40:06","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
@@ -601,9 +601,13 @@ static class Program {
             var airflowLow=Sample("29 Aralık 2026 Salı 15:42:06","MH-ZK-DEMO Emiş VA","LOW VALUE OCCURRED");
             var fixture=new List<EventRow>{airflowLow,explicitAirflowFault,limit,normalAsp,bareAsp,asp,wrong,reset};
             var actual=Rules.Apply(m4,fixture,t.AddHours(4));
-            Check(actual.Alerts.Count==4,"aspirator and user-reported airflow exclusion: "+actual.Alerts.Count);
+            Check(actual.Alerts.Count==3,"aspirator and user-reported airflow exclusion: "+actual.Alerts.Count);
             Check(actual.Alerts.Any(e=>e.Module==asp.Module)&&actual.Alerts.Any(e=>e.Module==bareAsp.Module)&&!actual.Alerts.Any(e=>e.Module==wrong.Module||e.Module==reset.Module||e.Module==normalAsp.Module||e.Module==airflowLow.Module),"exact rejected and expected alarm events");
             Check(Rules.Scope(wrong)=="Hariç: üfleme/emiş debisi"&&Rules.Kind(reset)=="routine","read audit explains airflow and reset");
+            Check(!Rules.Important(m4,"Yüksek değer","Ham Su Deposu","HIGH VALUE OCCURRED"),"ordinary tank threshold silent until dedicated percent rule");
+            Check(!Rules.Important(m4,"Düşük değer","YANGIN HATTI BASINCI","LOW VALUE OCCURRED"),"plant label does not turn value into fault");
+            Check(Rules.Important(m4,"Arıza","KS-DEMO ASP-2 Arıza","LOW VALUE OCCURRED"),"explicit fault point survives numeric encoding");
+            Check(Rules.Scope(unknownLow)=="Sessiz: HIGH/LOW ölçümü","generic low value reason visible");
             Check(Rules.TestAlarm(t).Alerts.Count==1&&Rules.TestAlarm(t).Alerts[0].Module.Contains("ASP-2"),"isolated aspirator alarm pipeline test");
             var priorityRows=new List<EventRow>{
                 Sample("29 Aralık 2026 Salı 15:46:00","KS-DEMO VANT-1 Alarm","DIGIN ON OCCURRED"),
@@ -656,6 +660,28 @@ static class Program {
             Check(ingest(Sample("2026-12-29 12:00:19","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write")).Alerts.Count==0,"second reset silent");
             Check(ingest(Sample("2026-12-29 12:00:20","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==1,"ASP. F2 and ASP-2 reset aliases");
             Check(ingest(Sample("2026-12-29 12:00:21","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==0,"second alias fault remains one-shot");
+            // Regression: identical device-time and description can be separate arrival records.
+            var m7=new Memory();
+            var identicalOn=Sample("2026-12-29 12:00:00","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");
+            var identicalClear=Sample("2026-12-29 12:00:00","KS-DEMO ASP-2 Arıza","DIGIN ON CLEARED");
+            var identicalReset=Sample("2026-12-29 12:00:05","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
+            var rolling=new List<EventRow>{com2,com,normal};
+            Rules.Apply(m7,rolling,t);
+            Func<EventRow,Result> append=ev=>{rolling.Insert(0,ev);return Rules.Apply(m7,rolling,t.AddMinutes(30));};
+            Check(append(identicalOn).Alerts.Count==1,"initial repeated-minute fixture alert");
+            Check(append(identicalReset).Alerts.Count==0,"reset alone silent");
+            Check(append(identicalOn).Alerts.Count==1,"identical timestamp after reset recognized as new arrival");
+            Check(Rules.Apply(m7,rolling,t.AddMinutes(31)).Alerts.Count==0,"unchanged rolling list does not replay");
+            Check(append(identicalOn).Alerts.Count==0,"new identical occurrence without reset stays silent");
+            Check(append(identicalReset).Alerts.Count==0,"second identical reset command remains silent");
+            var sameMinute=append(identicalOn);
+            Check(sameMinute.Alerts.Count==1&&sameMinute.RowDecisions[0].Contains("Reset sonrası")&&sameMinute.RowDecisions[2].Contains("Önceden işlendi"),"same-minute reset generation is one shot, identifies exact new row");
+            Check(append(identicalClear).Alerts.Count==0&&append(identicalOn).Alerts.Count==1,"identical event after clearance alerts");
+            Check(append(identicalClear).Alerts.Count==0&&append(identicalOn).Alerts.Count==1,"second identical clearance re-arms");
+            Check(Rules.Apply(m7,rolling,t.AddMinutes(32)).Alerts.Count==0,"repeated known minute never echoes");
+            Check(Rules.ConfirmedNewPrefix(new List<string>{"a","b","c"},new List<string>{"x","b","y"})==0,"no trustworthy overlap never replays");
+            Check(Rules.ConfirmedNewPrefix(new List<string>{"a","b","c","d"},new List<string>{"z","a","b","c"})==1,"full rolling window with head insertion");
+            Check(Rules.ConfirmedNewPrefix(new List<string>{"a","b","c"},new List<string>{"a","b","c"})==0,"identical snapshot no arrivals");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");

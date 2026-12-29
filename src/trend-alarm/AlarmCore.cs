@@ -52,6 +52,7 @@ public sealed class FanReset {
     public long SeenAt {get;set;}
 }
 public sealed class Entry {
+    public string SourceId {get;set;}
     public string Time {get;set;}
     public string Module {get;set;}
     public string Description {get;set;}
@@ -87,6 +88,10 @@ public sealed class Result {
     public List<Entry> NewEntries=new List<Entry>();
     // Per-read decisions are transient, never persisted in the alarm memory.
     public Dictionary<string,string> Decisions=new Dictionary<string,string>();
+    public Dictionary<int,string> RowDecisions=new Dictionary<int,string>();
+    public void RecordDecision(int position,string id,string decision){
+        Decisions[id]=decision;RowDecisions[position]=decision;
+    }
 }
 internal static class Rules {
     static readonly Regex Fields=new Regex(@"^\s*Priority\s*:\s*(.*?)\s*;\s*Module label\s*:\s*(.*?)\s*;\s*Description\s*:\s*(.*?)\s*;\s*Site Name\s*:\s*(.*?)\s*;\s*LAN Name\s*:\s*(.*?)\s*;\s*OS Name\s*:\s*(.*?)\s*$",RegexOptions.IgnoreCase|RegexOptions.Singleline|RegexOptions.CultureInvariant);
@@ -202,6 +207,9 @@ internal static class Rules {
     static bool ExplicitFault(string t){
         return Has(t,@"\b(ARIZA\w*|ARZ\b|FAULT\w*|FAILURE\w*|TRIP\w*|ALARM\w*|ALM\b|DONMA\w*|FROST\w*|FREEZE\w*|FREEZING|ANTIFROST|FREEZESTAT|TIME\s*[- ]?\s*OUT|T\.?\s*OUT\b|ZAMAN ASIMI|YANGIN|DUMAN|FIRE|SMOKE|EMERGENCY|ACIL DURUM)\b");
     }
+    static bool ExplicitFaultPoint(string t){
+        return Has(t,@"\b(ARIZA\w*|ARZ\b|FAULT\w*|FAILURE\w*|TRIP\w*|ALARM\w*|ALM\b|DONMA\w*|FROST\w*|FREEZE\w*|FREEZING|ANTIFROST|FREEZESTAT|TIME\s*[- ]?\s*OUT|T\.?\s*OUT\b|ZAMAN ASIMI)\b");
+    }
     static bool NormalSignal(string t){
         return Has(t,@"\b(START\s*[-/]?\s*STOP|START|STOP|CALISMA\w*|CALISIYOR|DURUYOR|DEVREDE|DURUM\w*|KOMUT\w*|FEEDBACK|FBACK|SET|KAYIT\w*|NORMAL|ARIZA YOK|ALARM YOK|FAULT FREE|NO ALARM|NO FAULT)\b");
     }
@@ -225,12 +233,12 @@ internal static class Rules {
         bool fkError=fk&&onOrClear&&Has(t,@"\b(HATA\w*|ERROR\w*)\b");
         bool fault=(namedFault||describedFault||fkError)&&!negative;
         if(negative)return "";
-        // Explicitly requested high/low events do not require a known equipment prefix.
-        // Filter dirt and IGK pump exclusions above still take precedence.
-        bool limit=onOrClear&&Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
-        if(limit&&(IsAirflowMeasurement(m)||IsFkFeedback(m))&&!fault)return "";
+        // No generic high/low measurement notifications. A specifically named
+        // fault, frost, timeout or alarm point remains a fault even if encoded as a limit.
+        bool limit=Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
+        if(limit&&!(onOrClear&&(ExplicitFaultPoint(m)||ExplicitFaultPoint(d)||fkError)))return "";
         if(fk&&fault)return "FK alarmı";
-        if(limit)return heater?"Elektrikli ısıtıcı":ahu&&!exhaust?"Klima santrali":exhaust?"Egzoz fanı":plant?"Ana tesis":"Yüksek/düşük değer";
+        if(limit)return heater?"Elektrikli ısıtıcı":ahu&&!exhaust?"Klima santrali":exhaust?"Egzoz fanı":plant?"Ana tesis":"Açık arıza/alarm";
         // Some devices identify configured digital alarms only by equipment ID.
         // Ignore normal start/stop/command/feedback states.
         bool digital=onOrClear&&!negative&&Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")&&!NormalSignal(m);
@@ -260,17 +268,19 @@ internal static class Rules {
         if(Has(d,@"\b(HIGH VALUE|LOW VALUE)\b")&&FocusGroup(row.Module,row.Description)==""){
             if(IsAirflowMeasurement(m))return "Hariç: üfleme/emiş debisi";
             if(IsFkFeedback(m))return "Hariç: FK geri besleme";
+            return "Sessiz: HIGH/LOW ölçümü";
         }
         string group=FocusGroup(row.Module,row.Description);
         return group.Length>0?group:"Kapsam dışı";
     }
     public static List<Entry> Observed(Memory mem,List<EventRow> rows,Result result,bool importantOnly){
         var list=new List<Entry>();
-        foreach(var row in rows){
+        for(int i=0;i<rows.Count;i++){
+            var row=rows[i];
             string kind=Kind(row),category=Category(row);bool important=kind!="routine"&&Important(mem,category,row.Module,row.Description);
             if(importantOnly&&!important)continue;
             string decision;
-            if(!result.Decisions.TryGetValue(row.Id,out decision))decision="Okundu";
+            if(!result.RowDecisions.TryGetValue(i,out decision)&&!result.Decisions.TryGetValue(row.Id,out decision))decision="Okundu";
             string scope=Scope(row);
             list.Add(new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Priority=row.Priority,
                 Category=important?category:scope,Result=important?decision:scope+" — "+decision});
@@ -305,10 +315,35 @@ internal static class Rules {
         return Hash(row.SourceKey+"|"+Normal(d));
     }
     public static string Day(DateTime now){return now.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);}
+    // Incoming Alarms is a rolling, newest-first arrival log. New rows are prepended.
+    // Confirm overlap with the previous snapshot, choosing the largest overlap.
+    // This distinguishes a newly inserted, IDENTICAL minute-resolution event from an old row.
+    internal static int ConfirmedNewPrefix(List<string> previous,List<string> current){
+        if(previous.Count==0||current.Count==0)return 0;
+        int required=Math.Min(3,Math.Min(previous.Count,current.Count));
+        for(int offset=0;offset<=current.Count-required;offset++){
+            int overlap=Math.Min(previous.Count,current.Count-offset);
+            if(overlap<required)continue;
+            bool same=true;
+            for(int i=0;i<overlap;i++)if(previous[i]!=current[offset+i]){same=false;break;}
+            if(same)return offset;
+        }
+        return 0; // no reliable overlap: do not replay already-seen content
+    }
+    static string PreviousDecision(Memory mem,EventRow row,string id){
+        var exact=mem.Log.Where(e=>e.SourceId==id).Take(2).ToList();
+        if(exact.Count==1)return "Önceden işlendi — ses yok (ilk karar: "+exact[0].Result+")";
+        if(exact.Count==0){
+            var legacy=mem.Log.Where(e=>String.IsNullOrEmpty(e.SourceId)&&e.Time==row.Time&&e.Module==row.Module&&e.Description==row.Description&&e.Controller==row.Controller).Take(2).ToList();
+            if(legacy.Count==1)return "Önceden işlendi — ses yok (ilk karar: "+legacy[0].Result+")";
+        }
+        return "Önceden işlendi — ses yok";
+    }
     public static Result Apply(Memory mem,List<EventRow> rows,DateTime now){
         EnsureFilters(mem);
         var result=new Result();
         var ids=rows.Select(x=>x.Id).ToList();
+        int newPrefix=ConfirmedNewPrefix(mem.LastSnapshot,ids);
         var previous=new HashSet<string>(mem.LastSnapshot);
         var current=new HashSet<string>(ids);
         result.Baseline=!mem.Initialized;
@@ -320,24 +355,31 @@ internal static class Rules {
         // The list is arrival-ordered newest first, not strictly ordered by device timestamps.
         // Process oldest to newest in list order and never infer clearance from disappearance.
         for(int i=rows.Count-1;i>=0;i--){
-            var row=rows[i];string id=ids[i];if(mem.Seen.ContainsKey(id)){
+            var row=rows[i];string id=ids[i];string kind=Kind(row),cat=Category(row);
+            bool seen=mem.Seen.ContainsKey(id);
+            // Only the newly prepended portion can be a new arrival. In particular,
+            // Trend can show two indistinguishable OCCURRED/CLEARED rows in one minute.
+            // Permit these through the same one-shot fan rearm logic; no blanket replay.
+            bool verifiedNewFanEvent=seen&&i<newPrefix&&
+                ((kind=="routine"&&IsFanResetCommand(row))||
+                 ((kind=="on"||kind=="clear")&&IsRearmableFanAlarm(mem,row)));
+            if(seen&&!verifiedNewFanEvent){
                 mem.Seen[id]=now.Ticks;
-                if(!result.Decisions.ContainsKey(id))result.Decisions[id]="Önceden işlendi — ses yok";
+                result.RecordDecision(i,id,PreviousDecision(mem,row,id));
                 continue;
             }
             mem.Seen[id]=now.Ticks;result.NewCount++;
-            string kind=Kind(row),cat=Category(row);
             if(kind=="routine"){
                 string fanKey=IsFanResetCommand(row)?FanKey(row):"";
                 if(fanKey.Length>0){
                     // Remember the command, but never declare that a reset succeeded or cleared a fault.
                     // Only a NEW alarm record for this exact fan may consume it.
-                    mem.FanResets[fanKey]=new FanReset{EventId=id,SeenAt=now.Ticks};
-                    result.Decisions[id]="Fan reset kaydı — yeni arıza bekleniyor; ses yok";
-                }else result.Decisions[id]="Rutin — ses yok";
+                    mem.FanResets[fanKey]=new FanReset{EventId=id+"-"+Guid.NewGuid().ToString("N"),SeenAt=now.Ticks};
+                    result.RecordDecision(i,id,"Fan reset kaydı — yeni arıza bekleniyor; ses yok");
+                }else result.RecordDecision(i,id,"Rutin — ses yok");
                 continue;
             }
-            var entry=new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat,Priority=row.Priority};
+            var entry=new Entry{SourceId=id,Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat,Priority=row.Priority};
             if(kind=="review"){
                 entry.Category="İncelenecek olay";entry.Result=result.Baseline?"Başlangıç kaydı":"İncele";
                 string reviewKey="review:"+Key(row);Incident item;
@@ -389,7 +431,7 @@ internal static class Rules {
                     }
                 }
             }
-            result.Decisions[id]=entry.Result;
+            result.RecordDecision(i,id,entry.Result);
             // Frequent communication duplicates are kept in incident memory, not in the visible event history.
             if(entry.Result!="Devam ediyor — sessiz"||kind!="comm"){
                 mem.Log.Insert(0,entry);result.NewEntries.Add(entry);

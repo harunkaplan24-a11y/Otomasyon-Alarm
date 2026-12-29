@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.0)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.1)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -81,3 +81,10 @@ Sahada istenmeyen "Üfleme V — HIGH VALUE OCCURRED" örneği nedeniyle üfleme
 ## 0.6.0 — ASP/VANT reset sonrası yeniden alarm
 
 Klima santralinin ASP (aspiratör) ve VANT/VNT (vantilatör) gerçek arıza/alarm olayları için özel yeniden etkinleştirme kuralı: aynı kayıt ve devam eden arıza sessizdir; gerçek CLEARED sonrasında gelen yeni OCCURRED aynı gün olsa bile yeni sesli/görsel uyarı üretir. Numaralı ASP/VANT noktasına gönderilen uzaktan reset komutunun kendi kaydı sessiz kalır ve cihazı düzeldi kabul etmez. Aynı site, LAN, kontrolör, klima santrali ve fan numarasına ait sonraki farklı gerçek OCCURRED, reset işaretini o arıza türü için bir kere tüketir ve tekrar bildirime izin verir. VNT/VANT ve ASP. F2/ASP-2 gibi numaralı etiketler eşleştirilir; belirsiz kimliklerde reset eşleştirmesi yapılmaz. Reset göstergeleri ve tüketim durumu JSON'da saklanır; 14 günden eski reset göstergeleri temizlenir. Günlük susturma diğer ekipmanlar için aynen korunur. Gerçek arıza yaratılmadan sentetik kayıtlarla test edilir. Trend'in üretmediği veya okuma aralığında kaçırılan olaylar yeniden oluşturulamaz.
+
+
+## 0.6.1 — Gerçek arıza önceliği, aynı dakika tekrarları
+
+Normal HIGH VALUE / LOW VALUE ölçüm olayları artık sesli veya önemli alarm görünümüne dahil edilmez; yalnız Trend okuma denetiminde sessiz görünür. Açık ARIZA, DONMA, TIMEOUT, FK alarmı ve benzeri gerçekten arızayı belirten nokta etiketleri, sayısal eşik olarak kodlanmış olsa bile gerçek arıza kapsamında kalır. Filtre ve IGK pompa hariç tutulur. Bu değişiklik genel depo/tesis HIGH/LOW olaylarını da susturur; ayrı %92 depo değeri ölçümü hâlâ mevcut değildir.
+
+Trend bazen aynı dakika içinde üretilen ayrı OCCURRED/CLEARED olaylarına aynı metin ve cihaz saatini verir. Önceki güvenilir listeyle ortak sıra karşılaştırılarak yeni eklenen satırlar ayırt edilir. Sadece aynı fanın doğrulanmış yeni gelen alarm/reset/clear olayları için kimliği aynı olsa bile işlem yapılabilir; mevcut reset/clear tek seferlik yeniden uyarı koşulları aynen uygulanır. Aynı liste yeniden okunursa veya güvenilir ortak sıra yoksa eski kayıtlar yeniden çalınmaz. Kayıt saati dışında hiçbir fark olmayan ve sırası doğrulanamayan olaylar güvenilir biçimde ayırt edilemez. Son okuma denetimi önceki bilinen kaydın ilk kararını da gösterebilir; eski hafıza silinmez. Bot saha ekipmanına müdahale etmez.
