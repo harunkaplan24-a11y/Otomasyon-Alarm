@@ -78,6 +78,8 @@ public sealed class Result {
     public int NewCount;
     public List<Entry> Alerts=new List<Entry>();
     public List<Entry> NewEntries=new List<Entry>();
+    // Per-read decisions are transient, never persisted in the alarm memory.
+    public Dictionary<string,string> Decisions=new Dictionary<string,string>();
 }
 internal static class Rules {
     static readonly Regex Fields=new Regex(@"^\s*Priority\s*:\s*(.*?)\s*;\s*Module label\s*:\s*(.*?)\s*;\s*Description\s*:\s*(.*?)\s*;\s*Site Name\s*:\s*(.*?)\s*;\s*LAN Name\s*:\s*(.*?)\s*;\s*OS Name\s*:\s*(.*?)\s*$",RegexOptions.IgnoreCase|RegexOptions.Singleline|RegexOptions.CultureInvariant);
@@ -163,19 +165,23 @@ internal static class Rules {
         // Without a structured occurrence, require an explicit abnormal description, not merely a fault-named point.
         bool namedFault=onOrClear&&ExplicitFault(t)&&!Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
         bool describedFault=ExplicitFault(d)&&!NormalSignal(d)&&!Has(d,@"\b(RESET|RESOLVED|RESTORED|ACKNOWLEDGED|CLEARED)\b");
-        bool fault=namedFault||describedFault;
+        bool negative=Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
+        bool fault=(namedFault||describedFault)&&!negative;
+        // Explicitly requested high/low events do not require a known equipment prefix.
+        // Filter dirt and IGK pump exclusions above still take precedence.
+        bool limit=onOrClear&&Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
+        if(limit)return heater?"Elektrikli ısıtıcı":ahu&&!exhaust?"Klima santrali":exhaust?"Egzoz fanı":plant?"Ana tesis":"Yüksek/düşük değer";
         // Some devices identify configured digital alarms only by equipment ID.
         // Ignore normal start/stop/command/feedback states.
-        bool digital=onOrClear&&Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")&&!NormalSignal(m);
+        bool digital=onOrClear&&!negative&&Has(d,@"\b(DIGIN\s+(ON|OFF)|DIGITAL\s+(ON|OFF))\b")&&!NormalSignal(m);
         bool bareAhu=digital&&Has(m,@"^KS\s*[-_]\s*[A-Z0-9]+(?:\s*[-_]\s*[A-Z0-9]+)*$");
         if(heater)return fault||digital?"Elektrikli ısıtıcı":"";
         if(ahu&&!exhaust)return fault||bareAhu?"Klima santrali":"";
         if(exhaust)return fault||digital?"Egzoz fanı":"";
-        if(plant){
-            bool limit=onOrClear&&Has(d,@"\b(HIGH VALUE|LOW VALUE)\b");
-            if(fault||limit||digital)return "Ana tesis";
-        }
-        return "";
+        if(plant&&(fault||digital))return "Ana tesis";
+        // A clearly named fault/alarm/freeze/timeout must not disappear just because
+        // the site uses a module label without our equipment prefix.
+        return fault?"Açık arıza/alarm":"";
     }
     public static bool Important(Memory mem,string cat,string module,string description){
         if(cat=="Veri boşluğu")return true;
@@ -184,6 +190,32 @@ internal static class Rules {
         if(FocusGroup(module,description)!="")return true;
         // Fixed requested equipment profile: broad filters no longer control alerts.
         return false;
+    }
+    public static string Scope(EventRow row){
+        if(Kind(row)=="routine")return "Rutin kayıt";
+        if(Excluded(Plain(row.Module),Plain(row.Description)))return "Hariç: filtre / IGK pompa";
+        string group=FocusGroup(row.Module,row.Description);
+        return group.Length>0?group:"Kapsam dışı";
+    }
+    public static List<Entry> Observed(Memory mem,List<EventRow> rows,Result result,bool importantOnly){
+        var list=new List<Entry>();
+        foreach(var row in rows){
+            string kind=Kind(row),category=Category(row);bool important=kind!="routine"&&Important(mem,category,row.Module,row.Description);
+            if(importantOnly&&!important)continue;
+            string decision;
+            if(!result.Decisions.TryGetValue(row.Id,out decision))decision="Okundu";
+            string scope=Scope(row);
+            list.Add(new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Priority=row.Priority,
+                Category=important?category:scope,Result=important?decision:scope+" — "+decision});
+        }
+        return list;
+    }
+    // The test runs the same classification and de-duplication using isolated memory.
+    public static Result TestAlarm(DateTime now){
+        var m=new Memory();
+        Apply(m,new List<EventRow>(),now);
+        var test=new EventRow{Time=now.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture),Module="KS-TEST Donma",Description="DIGIN ON OCCURRED",Priority="Test",Site="TEST",Lan="TEST",Controller="TEST"};
+        return Apply(m,new List<EventRow>{test},now);
     }
     public static bool Visible(Memory mem,Entry e,bool all){
         return all||(Important(mem,e.Category,e.Module,e.Description)&&e.Result!="Devam ediyor — sessiz");
@@ -220,10 +252,14 @@ internal static class Rules {
         // The list is arrival-ordered newest first, not strictly ordered by device timestamps.
         // Process oldest to newest in list order and never infer clearance from disappearance.
         for(int i=rows.Count-1;i>=0;i--){
-            var row=rows[i];string id=ids[i];if(mem.Seen.ContainsKey(id)){mem.Seen[id]=now.Ticks;continue;}
+            var row=rows[i];string id=ids[i];if(mem.Seen.ContainsKey(id)){
+                mem.Seen[id]=now.Ticks;
+                if(!result.Decisions.ContainsKey(id))result.Decisions[id]="Önceden işlendi — ses yok";
+                continue;
+            }
             mem.Seen[id]=now.Ticks;result.NewCount++;
             string kind=Kind(row),cat=Category(row);
-            if(kind=="routine")continue;
+            if(kind=="routine"){result.Decisions[id]="Rutin — ses yok";continue;}
             var entry=new Entry{Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat,Priority=row.Priority};
             if(kind=="review"){
                 entry.Category="İncelenecek olay";entry.Result=result.Baseline?"Başlangıç kaydı":"İncele";
@@ -232,6 +268,7 @@ internal static class Rules {
                 item.LastSeen=now.Ticks;item.Module=row.Module;item.Controller=row.Controller;item.Description=row.Description;item.Category=entry.Category;item.Priority=row.Priority;item.LastTime=row.Time;
                 if(result.Baseline){DateTime t;if(TimeOf(row.Time,out t)&&Day(t)==today)item.LastAudibleDay=today;}
                 else if(Important(mem,entry.Category,entry.Module,entry.Description)&&item.LastAudibleDay!=today){item.LastAudibleDay=today;entry.Result="İnceleme uyarısı";result.Alerts.Add(entry);}
+                else entry.Result=Important(mem,entry.Category,entry.Module,entry.Description)?"Bugün bildirildi — sessiz":"Kapsam dışı — sessiz";
             }else{
                 string key=Key(row);Incident incident;
                 if(!mem.Incidents.TryGetValue(key,out incident)){
@@ -256,6 +293,7 @@ internal static class Rules {
                     }
                 }
             }
+            result.Decisions[id]=entry.Result;
             // Frequent communication duplicates are kept in incident memory, not in the visible event history.
             if(entry.Result!="Devam ediyor — sessiz"||kind!="comm"){
                 mem.Log.Insert(0,entry);result.NewEntries.Add(entry);

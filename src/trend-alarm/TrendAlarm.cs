@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.5.7.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.8.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -28,7 +28,10 @@ sealed class MainForm:Form {
     readonly ToolTip soundTip=new ToolTip();
     readonly ToolTip healthTip=new ToolTip();
     readonly Label audioStatus=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,ForeColor=Color.DimGray,Text="Ses: Windows varsayılanı"};
-    readonly DataGridView log=Grid(),active=Grid();
+    readonly DataGridView log=Grid(),active=Grid(),current=Grid(),audit=Grid();
+    readonly Label currentInfo=new Label{Dock=DockStyle.Top,Height=30,Text="Henüz başarılı okuma yok.",TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,Padding=new Padding(5,0,0,0)};
+    readonly Label auditInfo=new Label{Dock=DockStyle.Top,Height=30,Text="Henüz başarılı okuma yok.",TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,Padding=new Padding(5,0,0,0)};
+    string lastSourceTime="—";int lastSourceCount;
     readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Otomasyon Alarm - Trend 963",Visible=true};
     readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=350};
     Process worker;string reportPath;Stopwatch workerClock;DateTime next=DateTime.MaxValue,lastGood=DateTime.MinValue,lastChanged=DateTime.MinValue;
@@ -50,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.7)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5.8)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -58,8 +61,9 @@ sealed class MainForm:Form {
         top.Controls.Add(window,0,0);top.Controls.Add(refresh,1,0);top.Controls.Add(start,2,0);top.Controls.Add(stop,3,0);
         var settings=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoScroll=true};
         settings.Controls.AddRange(new Control[]{soundTest,sounds,soundPick,openFolder,daily});
-        var tabs=new TabControl{Dock=DockStyle.Fill};var t1=new TabPage("Alarm geçmişi");var t2=new TabPage("Bilinen devam eden alarmlar");
-        t1.Controls.Add(log);t2.Controls.Add(active);tabs.TabPages.AddRange(new[]{t1,t2});
+        var tabs=new TabControl{Dock=DockStyle.Fill};var t0=new TabPage("Son okunan önemli alarmlar");var t1=new TabPage("Alarm geçmişi");var t2=new TabPage("Bilinen devam eden alarmlar");var t3=new TabPage("Trend okuma denetimi (sessiz)");
+        t0.Controls.Add(current);t0.Controls.Add(currentInfo);t1.Controls.Add(log);t2.Controls.Add(active);t3.Controls.Add(audit);t3.Controls.Add(auditInfo);
+        tabs.TabPages.AddRange(new[]{t0,t1,t2,t3});
         var title=new Label{Text="Merkezi alarm izleme",Font=new Font("Segoe UI",20,FontStyle.Bold),Dock=DockStyle.Fill};
         layout.Controls.Add(title,0,0);layout.Controls.Add(top,0,1);layout.Controls.Add(settings,0,2);layout.Controls.Add(health,0,3);layout.Controls.Add(summary,0,4);layout.Controls.Add(audioStatus,0,5);layout.Controls.Add(tabs,0,6);layout.Controls.Add(note,0,7);Controls.Add(layout);
         var menu=new ContextMenuStrip();menu.Items.Add("İzleme ekranını aç",null,delegate{ShowPanel();});menu.Items.Add("Gerçekten çıkış yap",null,delegate{exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{ShowPanel();};tray.MouseClick+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left)ShowPanel();};
@@ -148,9 +152,11 @@ sealed class MainForm:Form {
         }
     }
     void TestNotice(){
-        bool ok=Play("Bildirim testi",true);
+        var result=Rules.TestAlarm(DateTime.Now);
+        if(result.Alerts.Count!=1){SetAudioStatus("Yerel alarm kuralı testi başarısız.",true);return;}
+        bool ok=Play("Yerel alarm testi",true);
         if(testPopup!=null&&!testPopup.IsDisposed)testPopup.Close();
-        testPopup=new AlertPopup("BİLDİRİM TESTİ","Bu bir testtir, gerçek ekipman alarmı değildir.\n\n"+(ok?"Seçili ses: "+SelectedSound()+" — oynatma başlatıldı.":"Ses başlatılamadı. Ana ekrandaki kırmızı ses durumunu kontrol edin."),false);
+        testPopup=new AlertPopup("YEREL ALARM TESTİ", "ÖRNEK VERİ — gerçek ekipman alarmı değildir; saha hafızasına yazılmaz.\n\n"+AlarmText(result.Alerts)+"\n\n"+(ok?"Alarm kuralı ve seçili ses oynatma başlatma testi başarılı.":"Alarm kuralı geçti, ses başlatılamadı. Ses durumuna bakın."),false);
         testPopup.Show();
     }
     void Begin(){
@@ -158,12 +164,15 @@ sealed class MainForm:Form {
         if(mem==null)return;
         target=c.H;sourcePid=NativeReader.WindowPid(target);if(sourcePid==0){RefreshWindows();return;}
         cachedList=cachedParent=cachedHeader=IntPtr.Zero;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastSourceHidden=false;hiddenFresh=false;hiddenSince=DateTime.MinValue;scans=successfulReads=matchedRows=newImportant=alertCount=readMs=0;lastNotice=DateTime.MinValue;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
+        current.Rows.Clear();audit.Rows.Clear();lastSourceTime="—";lastSourceCount=0;
+        currentInfo.Text=auditInfo.Text="Bu oturumda henüz başarılı okuma yok.";
         start.Enabled=refresh.Enabled=window.Enabled=false;stop.Enabled=true;
+        UpdateSummary();
         SetHealth("İlk tam liste okunuyor…",Color.DarkOrange);
     }
     void Halt(string why,bool critical){
         monitoring=false;ClearWorker();start.Enabled=mem!=null&&window.Items.Count>0;refresh.Enabled=window.Enabled=true;stop.Enabled=false;
-        SetHealth(why,critical?Color.Firebrick:Color.SlateGray);if(critical){Play("İzleme");ShowNotice("İzleme durdu",why,ToolTipIcon.Error);}
+        MarkSourceStale("İzleme durdu");SetHealth(why,critical?Color.Firebrick:Color.SlateGray);if(critical){Play("İzleme");ShowNotice("İzleme durdu",why,ToolTipIcon.Error);}
     }
     void SetHealth(string value,Color color){health.Text=value;health.ForeColor=color;healthTip.SetToolTip(health,value);tray.Text="Otomasyon Alarm - "+(monitoring?"İzleme açık":"İzleme kapalı");}
     void StartWorker(){
@@ -200,6 +209,8 @@ sealed class MainForm:Form {
             newImportant+=result.NewEntries.Count(x=>Rules.Visible(mem,x,false)&&x.Category!="Veri boşluğu");
             if((result.Baseline||result.Changed||result.NewCount>0)&&!SaveSettings())return;
             fails=0;hadFailure=false;lastGood=now;successfulReads++;
+            lastSourceCount=snapshot.NativeCount;
+            lastSourceTime=snapshot.Rows.Count>0?snapshot.Rows[0].Time:"Liste boş";
             if(snapshot.HiddenSource&&!lastSourceHidden){hiddenSince=now;hiddenFresh=false;staleSound=false;}
             else if(snapshot.HiddenSource&&lastSourceHidden&&result.Changed){hiddenFresh=true;hiddenSince=now;}
             lastSourceHidden=snapshot.HiddenSource;
@@ -219,15 +230,15 @@ sealed class MainForm:Form {
             }else SetHealth("İzleme açık • "+snapshot.NativeCount+" satır • Son başarılı okuma "+now.ToString("HH:mm:ss"),Color.SeaGreen);
             if(result.Alerts.Count>0){
                 bool alarm=result.Alerts.Any(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay");
-                var first=alarm?result.Alerts.First(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay"):result.Alerts[0];
                 alertCount+=result.Alerts.Count;
-                Play("Alarm");ShowNotice(result.Alerts.Count+" yeni ekipman alarmı",String.Join("\n\n",result.Alerts.Select(x=>x.Time+"  "+x.Module+" — "+x.Description)),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
+                Play("Alarm");ShowNotice(result.Alerts.Count+" yeni ekipman alarmı",AlarmText(result.Alerts),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
             }
+            RenderObserved(snapshot,result,now);
             if(result.Changed||result.Baseline||result.NewCount>0)Render();else UpdateSummary();
         }catch(Exception ex){Halt("İzleme işleme hatası: "+ex.Message,true);}
     }
     void Failed(string why){
-        fails++;next=DateTime.Now.AddSeconds(NativeReader.RetrySeconds);UpdateSummary();SetHealth("Veri okunamadı ("+fails+") — "+why,Color.Firebrick);
+        MarkSourceStale("Son deneme başarısız");fails++;next=DateTime.Now.AddSeconds(NativeReader.RetrySeconds);UpdateSummary();SetHealth("Veri okunamadı ("+fails+") — "+why,Color.Firebrick);
         if(fails>=3){Halt("Koruma: 3 başarısız okuma sonrası izleme durduruldu. "+why,true);return;}
         if(fails>=2&&!hadFailure){hadFailure=true;Play("İzleme");ShowNotice("İzleme kesildi","Trend alarm listesi okunamıyor. Mevcut alarm sistemi kontrol edilmeli.\n\n"+why,ToolTipIcon.Warning);}
     }
@@ -261,9 +272,35 @@ sealed class MainForm:Form {
         }
         UpdateSummary();
     }
+    static string AlarmText(IEnumerable<Entry> alerts){return String.Join("\n\n",alerts.Select(x=>x.Time+"  "+x.Module+" — "+x.Description));}
+    void MarkSourceStale(string why){
+        if(lastGood==DateTime.MinValue)currentInfo.Text=auditInfo.Text=why+" • Henüz hiç başarılı okuma yok.";
+        else currentInfo.Text=auditInfo.Text=why+" • Ekrandaki veriler son başarılı okumaya ait: "+lastGood.ToString("HH:mm:ss");
+    }
+    static void FillObserved(DataGridView grid,List<Entry> entries){
+        grid.SuspendLayout();
+        try{
+            grid.Rows.Clear();
+            foreach(var e in entries){
+                int i=grid.Rows.Add(e.Time,e.Module,e.Description,e.Controller,e.Category,e.Result);
+                string d=Rules.Plain(e.Description);
+                if(d.Contains("CLEARED"))grid.Rows[i].DefaultCellStyle.ForeColor=Color.SeaGreen;
+                else if(d.Contains("OCCURRED")&&e.Category!="Kapsam dışı"&&e.Category!="Hariç: filtre / IGK pompa")grid.Rows[i].DefaultCellStyle.ForeColor=Color.Firebrick;
+            }
+        }finally{grid.ResumeLayout();}
+    }
+    void RenderObserved(Snapshot snapshot,Result result,DateTime now){
+        var selected=Rules.Observed(mem,snapshot.Rows,result,true);
+        var all=Rules.Observed(mem,snapshot.Rows,result,false);
+        FillObserved(current,selected);FillObserved(audit,all);
+        string source=snapshot.HiddenSource?"Gizli kaynak":"Görünür kaynak";
+        currentInfo.Text="Son başarılı okuma "+now.ToString("HH:mm:ss")+" • "+selected.Count+"/"+snapshot.NativeCount+" önemli kayıt • "+source+(selected.Count==0?" • Bu listede önemli kayıt yok.":"");
+        auditInfo.Text="Son başarılı okuma "+now.ToString("HH:mm:ss")+" • Trend'den gelen "+snapshot.NativeCount+" kayıt • Bu sekme ses kurallarını değiştirmez.";
+    }
     void UpdateSummary(){
         if(mem==null)return;
-        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Son okuma: "+(lastGood==DateTime.MinValue?"Bu oturumda yok":lastGood.ToString("HH:mm:ss"))+" | Okuma: "+readMs+" ms | Son değişiklik: "+(mem.LastNew??"—")+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>Rules.Visible(mem,x,false))+" | Eşleşen: "+matchedRows+" | Yeni önemli: "+newImportant+" | Bildirilen: "+alertCount+" | Son uyarı: "+(lastNotice==DateTime.MinValue?"—":lastNotice.ToString("HH:mm:ss"));
+        summary.Text="Tarama: "+scans+" | Başarılı: "+successfulReads+" | Okunan: "+lastSourceCount+" | Önemli: "+matchedRows+" | Yeni önemli: "+newImportant+" | Bildirilen: "+alertCount+" | Son okuma: "+(lastGood==DateTime.MinValue?"—":lastGood.ToString("HH:mm:ss"))+" | Trend ilk satır: "+lastSourceTime+" | "+readMs+" ms";
+        healthTip.SetToolTip(summary,summary.Text+" | Bilinen açık: "+mem.Incidents.Values.Count(x=>Rules.Visible(mem,x,false))+" | Son uyarı: "+(lastNotice==DateTime.MinValue?"—":lastNotice.ToString("HH:mm:ss")));
     }
     void Render(){
         if(mem==null)return;
@@ -524,11 +561,11 @@ static class Program {
                 Sample("29 Aralık 2026 Salı 12:04:00","DEMO Durum","DIGIN ON OCCURRED")
             };
             var important=Rules.Apply(m3,testRows,t.AddMinutes(17));
-            Check(important.Alerts.Count==7,"focused alarm count: "+important.Alerts.Count);
+            Check(important.Alerts.Count==9,"focused alarm count: "+important.Alerts.Count);
             Check(important.Alerts.Any(x=>Rules.FocusGroup(x.Module,x.Description)=="Elektrikli ısıtıcı"),"electric heater timeout and fault");
             Check(important.Alerts.Any(x=>Rules.FocusGroup(x.Module,x.Description)=="Egzoz fanı"),"exhaust fan");
-            Check(m3.Log.Count==14&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==7&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==14,"filtered records retained, all view");
-            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==7,"active filtered");
+            Check(m3.Log.Count==14&&m3.Log.Count(x=>Rules.Visible(m3,x,false))==9&&m3.Log.Count(x=>Rules.Visible(m3,x,true))==14,"filtered records retained, all view");
+            Check(m3.Incidents.Values.Count(x=>Rules.Visible(m3,x,false))==9,"active filtered");
             Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 IGK Pompa Arıza","DIGIN ON OCCURRED"),"explicit pump exclusion");
             foreach(string label in new[]{"CH-TM-DEMO Chiller Arıza","KULE-1 FAN-1 Arıza","GEN-01 Arıza","ABS CH-DEMO Alarm","HEX-TM-DEMO Alarm","AKT-1 Alarm","ACT-TM-DEMO Alarm","YANGIN HATTI BASINCI","KULLANIM SUYU DEPOSU","BJ-TM-DEMO Buhar Jen Alarm"}){
                 Check(Rules.FocusGroup(label,"HIGH VALUE OCCURRED")=="Ana tesis","main plant alias: "+label);
@@ -538,7 +575,21 @@ static class Program {
             Check(Rules.FocusGroup("KS-DEMO-01 Arıza Yok","DIGIN ON OCCURRED")=="","negative state");
             m3.IncludeOther=true;Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 Filtre Arıza","DIGIN ON OCCURRED"),"filter exclusion even with opt-in");
             m3.IncludeOther=false;m3.IncludeValues=true;
-            Check(!Rules.Important(m3,"Yüksek değer","DEMO Ölçüm","HIGH VALUE OCCURRED"),"fixed profile ignores old broad filter settings");
+            Check(Rules.Important(m3,"Yüksek değer","DEMO Ölçüm","HIGH VALUE OCCURRED"),"high value even with unknown equipment label");
+            Check(Rules.Important(m3,"Düşük değer","DEMO Ölçüm","LOW VALUE OCCURRED"),"low value even with unknown equipment label");
+            Check(Rules.Important(m3,"Arıza","MH-K1-DEMO Neml-2 Arıza","DIGIN ON OCCURRED"),"explicit fault without equipment prefix");
+            Check(!Rules.Important(m3,"Yüksek değer","KS-DEMO Filtre Kirlilik","HIGH VALUE OCCURRED"),"filter limit excluded");
+            Check(!Rules.Important(m3,"Düşük değer","KS-DEMO IGK Pompa","LOW VALUE OCCURRED"),"IGK pump limit excluded");
+            Check(Rules.Observed(m3,testRows,important,true).Count==9&&Rules.Observed(m3,testRows,important,false).Count==14,"current important and exact source view");
+            var repeated=Rules.Apply(m3,testRows,t.AddMinutes(18));
+            Check(repeated.Alerts.Count==0&&Rules.Observed(m3,testRows,repeated,true).Count==9&&Rules.Observed(m3,testRows,repeated,true).All(x=>x.Result.Contains("Önceden işlendi")),"already-known important records visible without repeat audio");
+            var unknownFault=Sample("29 Aralık 2026 Salı 12:19:00","MH-K1-DEMO Neml-2 Arıza","DIGIN ON OCCURRED");
+            var unknownHigh=Sample("29 Aralık 2026 Salı 12:19:01","DEMO Ölçüm","HIGH VALUE OCCURRED");
+            var unknownLow=Sample("29 Aralık 2026 Salı 12:19:02","DEMO Ölçüm","LOW VALUE OCCURRED");
+            var expandedRows=new[]{unknownLow,unknownHigh,unknownFault}.Concat(testRows).ToList();
+            var expanded=Rules.Apply(m3,expandedRows,t.AddMinutes(19));
+            Check(expanded.Alerts.Count==3&&Rules.Observed(m3,expandedRows,expanded,true).Count==12,"new broad high/low and explicit fault alerted");
+            Check(Rules.TestAlarm(t).Alerts.Count==1,"isolated local alarm pipeline test");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");

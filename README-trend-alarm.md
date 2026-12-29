@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.7)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5.8)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -62,3 +62,12 @@ Trend arayüzünü korumak için önceki beş saniyelik çift tam liste okuması
 0.5.6'da kullanılan sıfır dışı konumdan tek tek AccessibleChildren sorguları kaldırıldı. 0.5.5'te sahada çalıştığı gözlenen sıfırdan tam çocuk dizisi okuma yöntemi kullanılır. Bir turda bir tam satır taraması ve ayrı sıfırdan çocuk dizisi üzerinden yalnızca ilk/son satır metninin kontrolü yapılır. Tam çift tarama ve anında tekrarlama yoktur. Satır/çocuk sayısı veya ilk/son satır değişirse kısmi sonuç işlenmez; bu örnek doğrulama bütün satırların anlık atomik kopyası değildir. Korumalı işlem bütçesi 10 sn, okuyucu işlem zaman aşımı 13 sn, başarılı okuma aralığı 45 sn ve hata sonrası bekleme 90 sn. Bir Windows liste zaman aşımı veya yavaş okuma tespit edilirse yardımcı izleme durdurulur; üç diğer ardışık hatada da durur. Hata mesajının üzerine gelindiğinde tam aşama/süre görülebilir. Başarılı okumanın süresi sayaç satırında ms olarak gösterilir. Bu değişikliklerin gerçek Trend performansı ve canlı alarm kapsamı saha bilgisayarında doğrulanmalıdır. Trend yavaşlarsa yardımcı uygulamayı durdurun; asli sistemi kullanın.
 
 Eski hafıza, sabit ekipman kapsamı, ses seçimi, test bildirimi ve görev çubuğu davranışı korunmuştur. %92 depo eşiği, yalnız Trend uygun olay üretiyorsa merkezi liste üzerinden izlenebilir.
+
+
+## 0.5.8 — Son okunan gerçek kayıtlar ve genişletilmiş uyarı kapsamı
+
+Önceki dar ekipman kodu eşleştirmesi güncellendi. Tüm yapılandırılmış HIGH VALUE / LOW VALUE OCCURRED ve CLEARED kayıtları, açık arıza/donma/alarm/timeout ifadeleri (bilinmeyen ekipman kodlarına sahip olanlar dahil) ve önceki ekipman profili kapsamda. Filtre kirliliği ve IGK pompa istisnaları korunur; rutin veri kayıtları, normal çalışma durumları ve sürekli genel 963 Supervisor iletişim mesajları önemli görünüm ve ekipman sesine dahil edilmez. Tanınmayan sıradan dijital durumlar otomatik arıza sayılmaz. Eski alarmlar, aynı gün tekrarları ve devam eden alarmlar tekrar ses üretmez; düzelen alarmlar sessizdir.
+
+Son okunan önemli alarmlar sekmesi, hafıza tekrarları sustursa bile son başarılı Trend okumasındaki önemli kayıtları ve ses kararını gösterir. Trend okuma denetimi (sessiz) sekmesi sadece tanılama için aynı okumadan gelen bütün satırları ve kapsam kararını gösterir; ayrı bir kaynak sorgusu veya ses filtresi değildir. Hata halinde son başarılı görüntü eski olarak işaretlenir. Alarmı dene yerel örnek bir arıza kaydını aynı kurallardan geçirir ve seçili ses/bildirim mekanizmasını kullanır, saha alarm hafızasına yazmaz ve ekipmana komut göndermez. Okuma aralıkları ve Trend'i koruma mekanizması değişmedi.
+
+GitHub otomatik testi gerçek saha bağlantısı, sesin duyulması veya canlı Trend alarm yayılımı garantisi değildir. Mevcut Trend alarm sistemi asli sistem olarak kullanılmalıdır.
