@@ -9,7 +9,7 @@ using System.Windows.Forms;
 namespace AlarmMonitor {
 internal sealed class RegionView:Control {
     public Bitmap Image;
-    public Rectangle Selection;
+    public Rectangle Selection {get;private set;}
     public Page Page;
     bool drawing;Point start;
     public RegionView(){DoubleBuffered=true;BackColor=Color.FromArgb(32,42,54);Dock=DockStyle.Fill;}

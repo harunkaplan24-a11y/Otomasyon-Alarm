@@ -46,7 +46,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Portable OCR start failed" }
           & dist/ocr/tesseract.exe --list-langs --tessdata-dir dist/ocr/tessdata
           if ($LASTEXITCODE -ne 0) { throw "Models failed" }
+          $env:OA_OCR_TEST_REPORT = "$pwd\ocr-test-result.txt"
           $p = Start-Process (Get-Item dist/OtomasyonAlarm.exe).FullName -ArgumentList '--ocr-test' -PassThru -Wait
+          if (Test-Path ocr-test-result.txt) { Get-Content ocr-test-result.txt }
           if ($p.ExitCode -ne 0) { throw "Synthetic OCR recognition failed $($p.ExitCode)" }
       - name: ZIP
         shell: pwsh
