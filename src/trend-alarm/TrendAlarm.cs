@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.6.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.3.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -53,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.2)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.3)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -109,7 +109,7 @@ sealed class MainForm:Form {
     }
     void UpdateNote(){
         if(mem==null)return;
-        note.Text="45 sn salt okunur izleme • ASP/VANT reset veya düzelme sonrası yeniden uyarı • %92 depo takibi ayrı";
+        note.Text="45 sn salt okunur izleme • DONMA / ARIZA metin uyarısı • ASP/VANT yeniden alarm • %92 depo takibi ayrı";
         note.ForeColor=Color.DimGray;
         if(!String.IsNullOrWhiteSpace(mem.SoundPath)&&!File.Exists(mem.SoundPath))
             SetAudioStatus("Seçili ses: "+SelectedSound()+" — dosya bulunamadı; yeniden ses seçin.",true);
@@ -237,9 +237,10 @@ sealed class MainForm:Form {
                 if(!staleSound){staleSound=true;Play("İzleme");ShowNotice("Kaynak akışı kontrolü","5 dakikadır yeni kayıt görünmedi. Bu tek başına donma kanıtı değildir.",ToolTipIcon.Warning);}
             }else SetHealth("İzleme açık • "+snapshot.NativeCount+" satır • Son başarılı okuma "+now.ToString("HH:mm:ss"),Color.SeaGreen);
             if(result.Alerts.Count>0){
-                bool alarm=result.Alerts.Any(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay");
+                bool alarm=result.Alerts.Any(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay"&&!a.Category.StartsWith("Kelime uyarısı:"));
+                bool keywords=result.Alerts.Any(a=>a.Category.StartsWith("Kelime uyarısı:"));
                 alertCount+=result.Alerts.Count;
-                Play("Alarm");ShowNotice(result.Alerts.Count+" yeni ekipman alarmı",AlarmText(result.Alerts),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
+                Play("Alarm");ShowNotice(result.Alerts.Count+(keywords?" yeni alarm / kelime uyarısı":" yeni ekipman alarmı"),AlarmText(result.Alerts),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
             }
             RenderObserved(snapshot,result,now);
             if(result.Changed||result.Baseline||result.NewCount>0)Render();else UpdateSummary();
@@ -280,7 +281,7 @@ sealed class MainForm:Form {
         }
         UpdateSummary();
     }
-    static string AlarmText(IEnumerable<Entry> alerts){return String.Join("\n\n",alerts.Select(x=>x.Time+"  "+x.Module+" — "+x.Description));}
+    static string AlarmText(IEnumerable<Entry> alerts){return String.Join("\n\n",alerts.Select(x=>x.Time+"  "+x.Module+" — "+x.Description+(x.Category.StartsWith("Kelime uyarısı:")?"\n"+x.Category+" (arıza durumu doğrulanmadı)":"")));}
     void MarkSourceStale(string why){
         if(lastGood==DateTime.MinValue)currentInfo.Text=auditInfo.Text=why+" • Henüz hiç başarılı okuma yok.";
         else currentInfo.Text=auditInfo.Text=why+" • Ekrandaki veriler son başarılı okumaya ait: "+lastGood.ToString("HH:mm:ss");
@@ -601,7 +602,7 @@ static class Program {
             Check(expanded.Alerts.Count==1&&Rules.Observed(m3,expandedRows,expanded,true).Count==7,"only explicit fault alerted, high/low silent");
             var m4=new Memory();Rules.Apply(m4,new List<EventRow>(),t);
             var wrong=Sample("29 Aralık 2026 Salı 15:42:00","MH-ZK-DEMO Üfleme V","HIGH VALUE OCCURRED");
-            var reset=Sample("29 Aralık 2026 Salı 15:40:06","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
+            var reset=Sample("29 Aralık 2026 Salı 15:40:06","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] W14 changed from Off to On");
             var asp=Sample("29 Aralık 2026 Salı 15:42:01","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");
             var bareAsp=Sample("29 Aralık 2026 Salı 15:42:02","KS-DEMO ASP-1","DIGIN ON OCCURRED");
             var normalAsp=Sample("29 Aralık 2026 Salı 15:42:03","KS-DEMO ASP-2 Start Stop","DIGIN ON OCCURRED");
@@ -610,9 +611,9 @@ static class Program {
             var airflowLow=Sample("29 Aralık 2026 Salı 15:42:06","MH-ZK-DEMO Emiş VA","LOW VALUE OCCURRED");
             var fixture=new List<EventRow>{airflowLow,explicitAirflowFault,limit,normalAsp,bareAsp,asp,wrong,reset};
             var actual=Rules.Apply(m4,fixture,t.AddHours(4));
-            Check(actual.Alerts.Count==3,"aspirator and user-reported airflow exclusion: "+actual.Alerts.Count);
-            Check(actual.Alerts.Any(e=>e.Module==asp.Module)&&actual.Alerts.Any(e=>e.Module==bareAsp.Module)&&!actual.Alerts.Any(e=>e.Module==wrong.Module||e.Module==reset.Module||e.Module==normalAsp.Module||e.Module==airflowLow.Module),"exact rejected and expected alarm events");
-            Check(Rules.Scope(wrong)=="Hariç: üfleme/emiş debisi"&&Rules.Kind(reset)=="routine","read audit explains airflow and reset");
+            Check(actual.Alerts.Count==4,"aspirator and user-reported airflow exclusion: "+actual.Alerts.Count);
+            Check(actual.Alerts.Any(e=>e.Module==asp.Module)&&actual.Alerts.Any(e=>e.Module==bareAsp.Module)&&!actual.Alerts.Any(e=>e.Module==wrong.Module||e.Module==normalAsp.Module||e.Module==airflowLow.Module),"exact rejected and expected alarm events");
+            Check(Rules.Scope(wrong)=="Hariç: üfleme/emiş debisi"&&Rules.Kind(reset)=="keyword","read audit explains airflow and reset");
             Check(!Rules.Important(m4,"Yüksek değer","Ham Su Deposu","HIGH VALUE OCCURRED"),"ordinary tank threshold silent until dedicated percent rule");
             Check(!Rules.Important(m4,"Düşük değer","YANGIN HATTI BASINCI","LOW VALUE OCCURRED"),"plant label does not turn value into fault");
             Check(Rules.Important(m4,"Arıza","KS-DEMO ASP-2 Arıza","LOW VALUE OCCURRED"),"explicit fault point survives numeric encoding");
@@ -633,7 +634,7 @@ static class Program {
             Check(priorities.Alerts.Count==7&&priorities.Alerts.All(x=>!x.Module.Contains("Feedback")),"ASP VANT FK frost heater priority and silent feedback");
             Check(Rules.FocusGroup(priorityRows[2].Module,priorityRows[2].Description)=="FK alarmı","bare fan FK digital alarm");
             Check(Rules.Scope(priorityRows[5])=="Hariç: FK geri besleme","FK feedback measurement excluded");
-            // User-requested rearm exception: a fan reset never clears or alerts by itself.
+            // A fan reset has a separate word notice but never confirms or clears a fault.
             // Only a distinct real subsequent OCCURRED for the same fan bypasses daily silence.
             var m6=new Memory();Rules.Apply(m6,new List<EventRow>(),t);
             var feed=new List<EventRow>();int minute=0;
@@ -643,9 +644,9 @@ static class Program {
             var otherController=Sample("2026-12-29 12:00:03","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");otherController.Controller="Other demo controller";
             Check(ingest(firstAsp).Alerts.Count==1&&ingest(firstVant).Alerts.Count==1&&ingest(otherController).Alerts.Count==1,"initial distinct fan alerts");
             Check(ingest(Sample("2026-12-29 12:00:04","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED")).Alerts.Count==0,"ongoing fan duplicate silent");
-            var resetAsp=Sample("2026-12-29 12:00:05","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
+            var resetAsp=Sample("2026-12-29 12:00:05","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] W14 changed from Off to On");
             var resetResult=ingest(resetAsp);
-            Check(resetResult.Alerts.Count==0&&m6.Incidents[Rules.Key(firstAsp)].Active&&m6.FanResets.Count==1&&resetResult.Decisions[resetAsp.Id].Contains("yeni arıza bekleniyor"),"reset only rearms, does not clear or alert");
+            Check(resetResult.Alerts.Count==1&&m6.Incidents[Rules.Key(firstAsp)].Active&&m6.FanResets.Count==1&&resetResult.Decisions[resetAsp.Id].Contains("yeni arıza bekleniyor"),"reset keyword alerts and rearms without clearing existing fault");
             Check(Rules.Apply(m6,feed,t.AddMinutes(++minute)).Alerts.Count==0,"historical alarm visible after reset does not re-alert");
             string rearmFile=Path.Combine(dir,"rearm.json");Storage.Save(rearmFile,m6);m6=Storage.Load(rearmFile);
             Check(ingest(Sample("2026-12-29 12:00:06","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED")).Alerts.Count==0,"asp reset cannot rearm vant");
@@ -657,7 +658,7 @@ static class Program {
             Check(ingest(Sample("2026-12-29 12:00:10","KS-DEMO ASP-2 Arıza","DIGIN ON CLEARED")).Alerts.Count==0,"fan clearance silent");
             var afterClear=ingest(Sample("2026-12-29 12:00:11","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED"));
             Check(afterClear.Alerts.Count==1&&afterClear.Alerts[0].Result=="Düzeldikten sonra yeniden alarm","same-day real clearance rearms fan");
-            Check(ingest(Sample("2026-12-29 12:00:12","KS-DEMO VNT-2 ARIZA RESET","[Remote command by DEMO] Write")).Alerts.Count==0,"vant reset silent");
+            Check(ingest(Sample("2026-12-29 12:00:12","KS-DEMO VNT-2 ARIZA RESET","[Remote command by DEMO] W14 changed from Off to On")).Alerts.Count==1,"first vant reset keyword notice");
             Check(ingest(Sample("2026-12-29 12:00:13","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED")).Alerts.Count==1,"VNT/VANT aliases and FK alarm rearmed");
             Check(ingest(Sample("2026-12-29 12:00:14","KS-DEMO VANT-2 FK Alarm","DIGIN ON OCCURRED")).Alerts.Count==0,"rearmed vant does not repeat");
             // The generic same-day rule is not relaxed for other equipment.
@@ -666,19 +667,19 @@ static class Program {
             Check(ingest(Sample("2026-12-29 12:00:17","KS-DEMO Donma","DIGIN ON OCCURRED")).Alerts.Count==0,"nonfan same-day rule preserved");
             // Alternative real-world fan notation shares the reset identity, but remains a distinct FK fault point.
             Check(ingest(Sample("2026-12-29 12:00:18","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==1,"named FK fault initially alerted");
-            Check(ingest(Sample("2026-12-29 12:00:19","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write")).Alerts.Count==0,"second reset silent");
+            Check(ingest(Sample("2026-12-29 12:00:19","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] W14 changed from Off to On")).Alerts.Count==0,"second reset silent");
             Check(ingest(Sample("2026-12-29 12:00:20","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==1,"ASP. F2 and ASP-2 reset aliases");
             Check(ingest(Sample("2026-12-29 12:00:21","KS-DEMO Asp. F2 FK Arıza","DIGIN ON OCCURRED")).Alerts.Count==0,"second alias fault remains one-shot");
             // Regression: identical device-time and description can be separate arrival records.
             var m7=new Memory();
             var identicalOn=Sample("2026-12-29 12:00:00","KS-DEMO ASP-2 Arıza","DIGIN ON OCCURRED");
             var identicalClear=Sample("2026-12-29 12:00:00","KS-DEMO ASP-2 Arıza","DIGIN ON CLEARED");
-            var identicalReset=Sample("2026-12-29 12:00:05","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] Write");
+            var identicalReset=Sample("2026-12-29 12:00:05","KS-DEMO ASP-2 ARIZA RESET","[Remote command by DEMO] W14 changed from Off to On");
             var rolling=new List<EventRow>{com2,com,normal};
             Rules.Apply(m7,rolling,t);
             Func<EventRow,Result> append=ev=>{rolling.Insert(0,ev);return Rules.Apply(m7,rolling,t.AddMinutes(30));};
             Check(append(identicalOn).Alerts.Count==1,"initial repeated-minute fixture alert");
-            Check(append(identicalReset).Alerts.Count==0,"reset alone silent");
+            Check(append(identicalReset).Alerts.Count==1,"first reset keyword notice");
             Check(append(identicalOn).Alerts.Count==1,"identical timestamp after reset recognized as new arrival");
             Check(Rules.Apply(m7,rolling,t.AddMinutes(31)).Alerts.Count==0,"unchanged rolling list does not replay");
             Check(append(identicalOn).Alerts.Count==0,"new identical occurrence without reset stays silent");
@@ -720,6 +721,33 @@ static class Program {
             var fresh=Sample("2026-12-29 12:21:00","KS-DEMO ASP-9 EL","DIGIN ON OCCURRED");
             Check(Rules.Apply(priorFiltered,new List<EventRow>{fresh,earlier},t.AddMinutes(21)).Alerts.Count==1,"new arrival previously filtered can alert");
             Check(Rules.Apply(priorFiltered,new List<EventRow>{fresh,earlier},t.AddMinutes(22)).Alerts.Count==0,"recovered event alerts once");
+            // Direct regression for the screenshot: DONMA RESET + remote command,
+            // without OCCURRED, must produce a first-seen keyword notification.
+            var kMem=new Memory();Rules.Apply(kMem,new List<EventRow>(),t);
+            var frostReset=Sample("2026-12-29 17:03:48","KS-DEMO DONMA RESET","[Remote command by DEMO] W14 changed from Off to On");
+            var reverseReset=Sample("2026-12-29 17:03:47","KS-DEMO DONMA RESET","[Remote command by DEMO] W14 changed from On to Off");
+            Check(Rules.Apply(kMem,new List<EventRow>{reverseReset},t.AddHours(5)).Alerts.Count==0,"reverse transition stays silent before any positive transition");
+            var k1=Rules.Apply(kMem,new List<EventRow>{frostReset,reverseReset},t.AddHours(5));
+            Check(k1.Alerts.Count==1&&k1.Alerts[0].Category=="Kelime uyarısı: Donma"&&Rules.Observed(kMem,new List<EventRow>{frostReset},k1,true).Count==1,"screenshot reset alerts without OCCURRED");
+            Check(kMem.Incidents.Values.All(x=>!x.Active),"keyword/reset is not a confirmed active fault");
+            var kFile=Path.Combine(dir,"keyword.json");Storage.Save(kFile,kMem);kMem=Storage.Load(kFile);
+            Check(Rules.Apply(kMem,new List<EventRow>{frostReset},t.AddHours(5).AddMinutes(1)).Alerts.Count==0,"same keyword row stays silent after restart");
+            var frostAgain=Sample("2026-12-29 17:05:00","KS-DEMO DONMA RESET","[Remote command by DEMO] W14 changed from Off to On again");
+            Check(Rules.Apply(kMem,new List<EventRow>{frostAgain,frostReset},t.AddHours(5).AddMinutes(2)).Alerts.Count==0,"same reset label same day quiet despite different command");
+            var labelOnly=Sample("2026-12-29 17:05:01","KS-DEMO ASP-4 Arıza","Digital input status");
+            var descOnly=Sample("2026-12-29 17:05:02","DEMO NOKTA","Donma alarmı");
+            var notFault=Sample("2026-12-29 17:05:03","KS-DEMO ARIZA YOK","Digital input status");
+            var filteredFault=Sample("2026-12-29 17:05:04","KS-DEMO Filtre Kirlilik Arıza","Digital input status");
+            var justCleared=Sample("2026-12-29 17:05:05","KS-DEMO Donma","DIGIN ON CLEARED");
+            var normalValue=Sample("2026-12-29 17:05:06","KS-DEMO Emiş Bası","LOW VALUE OCCURRED");
+            var reverseNew=Sample("2026-12-29 17:05:07","KS-DEMO ASP-6 ARIZA RESET","[Remote command by DEMO] W14 changed from On to Off");
+            var ambiguousCommand=Sample("2026-12-29 17:05:08","KS-DEMO DONMA RESET","[Remote command by DEMO] Write");
+            var kRows=new[]{ambiguousCommand,reverseNew,normalValue,justCleared,filteredFault,notFault,descOnly,labelOnly,frostAgain,frostReset}.ToList();
+            var k2=Rules.Apply(kMem,kRows,t.AddHours(5).AddMinutes(3));
+            Check(k2.Alerts.Count==2&&k2.Alerts.Any(x=>x.Module==labelOnly.Module)&&k2.Alerts.Any(x=>x.Module==descOnly.Module),"keyword in name or description, no reverse/ambiguous command, clearance, ordinary limit or nuisance alert");
+            var baselineKeyword=new Memory();
+            Check(Rules.Apply(baselineKeyword,new List<EventRow>{frostReset},t.AddHours(5)).Alerts.Count==0,"initial keyword baseline silent");
+            Check(Rules.Apply(baselineKeyword,new List<EventRow>{frostAgain,frostReset},t.AddHours(5).AddMinutes(1)).Alerts.Count==0,"initial keyword does not repeat same day");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");

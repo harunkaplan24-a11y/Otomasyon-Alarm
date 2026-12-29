@@ -185,7 +185,7 @@ internal static class Rules {
     }
     static bool IsFanResetCommand(EventRow row){
         string m=Plain(row.Module),d=Plain(row.Description);
-        return IsAhuFan(m)&&Has(m,@"\bRESET\b")&&
+        return IsAhuFan(m)&&Has(m,@"\bRESET\b")&&!TurnsOff(d)&&
             (d.StartsWith("[REMOTE COMMAND")||d.StartsWith("REMOTE COMMAND"));
     }
     static bool IsRearmableFanAlarm(Memory mem,EventRow row){
@@ -221,12 +221,36 @@ internal static class Rules {
         if(Has(t,@"\b(IGK|ISI GERI KAZANIM\w*|HEAT RECOVERY)\b")&&Has(t,@"\b(POMPA\w*|PUMP\w*)\b"))return true;
         return false;
     }
+    static bool TurnsOn(string d){return Has(d,@"\bOFF\s+TO\s+ON\b");}
+    static bool TurnsOff(string d){return Has(d,@"\bON\s+TO\s+OFF\b");}
+    // User requested literal fault/frost words even when Trend does not emit OCCURRED.
+    // These are attention notices, NOT evidence of an active fault or a successful reset.
+    static string KeywordText(string m,string d){
+        string t=m+" "+d;
+        if(TurnsOff(d)||(IsAdministrative(d)&&!TurnsOn(d)))return "";
+        if(Excluded(m,d)||d=="AUTOMATIC DATA RECORDING OK"||d.StartsWith("SCHEDULER COMMAND COMPLETED:")||
+            Has(d,@"^USER HAS LOGGED (IN|OUT)\b")||
+            Has(d,@"\b(CLEARED|RESOLVED|RESTORED)\b")||
+            Has(t,@"\b(ARIZA YOK|ALARM YOK|DONMA YOK|NO ALARM|NO FAULT|FAULT FREE)\b"))return "";
+        if(Has(t,@"\bDONMA\w*\b"))return "Donma";
+        if(Has(t,@"\bARIZA\w*\b"))return "Arıza";
+        return "";
+    }
+    static bool KeywordOnly(string m,string d){
+        return KeywordText(m,d)!=""&&
+            (IsAdministrative(d)||!Has(d,@"\bOCCURRED\b")||Has(m,@"\bRESET\b"));
+    }
+    static string KeywordCategory(EventRow row){
+        return "Kelime uyarısı: "+KeywordText(Plain(row.Module),Plain(row.Description));
+    }
     public static string FocusGroup(string module,string description){
         string m=Plain(module),d=Plain(description),t=m+" "+d;
+        if(TurnsOff(d))return "";
+        if(KeywordOnly(m,d))return "Kelime uyarısı";
         if(Excluded(m,d)||IsAdministrative(d)||d=="AUTOMATIC DATA RECORDING OK"||d.StartsWith("SCHEDULER COMMAND COMPLETED:"))return "";
         bool heater=IsHeater(m),ahu=IsAhu(m),exhaust=IsExhaust(m),plant=IsPlant(m);
         bool onOrClear=Has(d,@"\b(OCCURRED|CLEARED)\b");
-        bool negative=Has(t,@"\b(ARIZA YOK|ALARM YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
+        bool negative=Has(t,@"\b(ARIZA YOK|ALARM YOK|DONMA YOK|NO ALARM|NO FAULT|FAULT FREE|ARIZA RESET|ALARM RESET)\b");
         if(negative)return "";
         bool fk=IsFk(m);
         bool fkError=fk&&onOrClear&&Has(t,@"\b(HATA\w*|ERROR\w*)\b");
@@ -273,7 +297,7 @@ internal static class Rules {
         var list=new List<Entry>();
         for(int i=0;i<rows.Count;i++){
             var row=rows[i];
-            string kind=Kind(row),category=Category(row);bool important=kind!="routine"&&Important(mem,category,row.Module,row.Description);
+            string kind=Kind(row),category=kind=="keyword"?KeywordCategory(row):Category(row);bool important=kind!="routine"&&Important(mem,category,row.Module,row.Description);
             if(importantOnly&&!important)continue;
             string decision;
             if(!result.RowDecisions.TryGetValue(i,out decision)&&!result.Decisions.TryGetValue(row.Id,out decision))decision="Okundu";
@@ -298,6 +322,7 @@ internal static class Rules {
     }
     public static string Kind(EventRow row){
         string d=Plain(row.Description);
+        if(KeywordOnly(Plain(row.Module),d))return "keyword";
         if(IsAdministrative(d))return "routine";
         if(Regex.IsMatch(d,@"\bCLEARED\b"))return "clear";
         if(Regex.IsMatch(d,@"\bOCCURRED\b"))return "on";
@@ -365,7 +390,7 @@ internal static class Rules {
             // Trend can show two indistinguishable OCCURRED/CLEARED rows in one minute.
             // Permit these through the same one-shot fan rearm logic; no blanket replay.
             bool verifiedNewFanEvent=seen&&i<newPrefix&&
-                ((kind=="routine"&&IsFanResetCommand(row))||
+                (((kind=="routine"||kind=="keyword")&&IsFanResetCommand(row))||
                  ((kind=="on"||kind=="clear")&&IsRearmableFanAlarm(mem,row)));
             if(seen&&!verifiedNewFanEvent){
                 mem.Seen[id]=now.Ticks;
@@ -373,18 +398,36 @@ internal static class Rules {
                 continue;
             }
             mem.Seen[id]=now.Ticks;result.NewCount++;
+            string resetKey=(kind=="routine"||kind=="keyword")&&IsFanResetCommand(row)?FanKey(row):"";
+            if(resetKey.Length>0){
+                // Each new reset can rearm its own fan; it never clears or writes to Trend.
+                mem.FanResets[resetKey]=new FanReset{EventId=id+"-"+Guid.NewGuid().ToString("N"),SeenAt=now.Ticks};
+            }
             if(kind=="routine"){
-                string fanKey=IsFanResetCommand(row)?FanKey(row):"";
-                if(fanKey.Length>0){
-                    // Remember the command, but never declare that a reset succeeded or cleared a fault.
-                    // Only a NEW alarm record for this exact fan may consume it.
-                    mem.FanResets[fanKey]=new FanReset{EventId=id+"-"+Guid.NewGuid().ToString("N"),SeenAt=now.Ticks};
-                    result.RecordDecision(i,id,"Fan reset kaydı — yeni arıza bekleniyor; ses yok");
-                }else result.RecordDecision(i,id,"Rutin — ses yok");
+                result.RecordDecision(i,id,resetKey.Length>0?"Fan reset kaydı — yeni arıza bekleniyor; ses yok":"Rutin — ses yok");
                 continue;
             }
             var entry=new Entry{SourceId=id,Time=row.Time,Module=row.Module,Description=row.Description,Controller=row.Controller,Category=cat,Priority=row.Priority};
-            if(kind=="review"){
+            if(kind=="keyword"){
+                entry.Category=KeywordCategory(row);
+                // Stable point/word identity, independent of changing remote-command text.
+                string keywordKey="keyword:"+Hash(row.SourceKey+"|"+entry.Category);
+                Incident item;
+                if(!mem.Incidents.TryGetValue(keywordKey,out item)){item=new Incident();mem.Incidents[keywordKey]=item;}
+                item.Active=false;item.LastSeen=now.Ticks;item.Module=row.Module;item.Controller=row.Controller;
+                item.Description=row.Description;item.Category=entry.Category;item.Priority=row.Priority;item.LastTime=row.Time;
+                if(result.Baseline){
+                    DateTime t;if(TimeOf(row.Time,out t)&&Day(t)==today)item.LastAudibleDay=today;
+                    entry.Result="Başlangıç — sessiz";
+                }else if(mem.DailyQuiet&&item.LastAudibleDay==today){
+                    entry.Result="Kelime bugün bildirildi — sessiz";
+                }else{
+                    item.LastAudibleDay=today;
+                    entry.Result="Kelime uyarısı — arıza durumu doğrulanmadı";
+                    result.Alerts.Add(entry);
+                }
+                if(resetKey.Length>0)entry.Result+="; yeni arıza bekleniyor";
+            }else if(kind=="review"){
                 entry.Category="İncelenecek olay";entry.Result=result.Baseline?"Başlangıç kaydı":"İncele";
                 string reviewKey="review:"+Key(row);Incident item;
                 if(!mem.Incidents.TryGetValue(reviewKey,out item)){item=new Incident();mem.Incidents[reviewKey]=item;}
