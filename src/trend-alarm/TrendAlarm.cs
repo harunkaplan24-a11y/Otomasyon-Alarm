@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Media;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
+[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
+namespace TrendAlarm {
+sealed class MainForm:Form {
+    static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
+    readonly string stateFile=Path.Combine(folder,"memory.json");
+    Memory mem;
+    readonly ComboBox window=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
+    readonly Button start=new Button{Text="İzlemeyi başlat",AutoSize=true},stop=new Button{Text="Durdur",AutoSize=true},refresh=new Button{Text="Pencereyi yenile",AutoSize=true},soundTest=new Button{Text="Sesi dene",AutoSize=true},soundPick=new Button{Text="WAV ses seç",AutoSize=true},soundDefault=new Button{Text="Varsayılan ses",AutoSize=true},openFolder=new Button{Text="Hafıza klasörü",AutoSize=true};
+    readonly CheckBox daily=new CheckBox{Text="Aynı gün tekrarını sustur",AutoSize=true},review=new CheckBox{Text="Tanımsız olaylarda inceleme sesi",AutoSize=true};
+    readonly Label health=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",13,FontStyle.Bold),ForeColor=Color.SlateGray,Text="İzleme başlatılmadı."};
+    readonly Label summary=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+    readonly Label note=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,Text="Yardımcı izleme • Trend 963 Incoming Alarms açık kalmalı • %92 depo takibi bu merkez listede yoktur."};
+    readonly DataGridView log=Grid(),active=Grid();
+    readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Otomasyon Alarm - Trend 963",Visible=true};
+    readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=350};
+    Process worker;string reportPath;DateTime workerStart,next=DateTime.MaxValue,lastGood=DateTime.MinValue,lastChanged=DateTime.MinValue;
+    IntPtr target=IntPtr.Zero;bool monitoring,initializing,exit,hadFailure,staleSound;int fails;
+    SoundPlayer player;
+    AlertPopup popup;
+    sealed class WindowChoice{public IntPtr H;public override string ToString(){return "Alarm and Event Processing [s2] • "+H.ToInt64().ToString("X");}}
+    static DataGridView Grid(){
+        var g=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=false,AllowUserToDeleteRows=false,ReadOnly=true,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,BackgroundColor=Color.White,BorderStyle=BorderStyle.None};
+        foreach(var label in new[]{"Saat","Ekipman","Açıklama","Kontrolör","Tür","Durum"})g.Columns.Add(label,label);
+        g.Columns[0].FillWeight=100;g.Columns[1].FillWeight=130;g.Columns[2].FillWeight=220;g.Columns[3].FillWeight=105;g.Columns[4].FillWeight=85;g.Columns[5].FillWeight=130;
+        return g;
+    }
+    public MainForm(){
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.5)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=7};
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
+        var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));for(int i=0;i<3;i++)top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.Controls.Add(window,0,0);top.Controls.Add(refresh,1,0);top.Controls.Add(start,2,0);top.Controls.Add(stop,3,0);
+        var settings=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoScroll=true};
+        settings.Controls.AddRange(new Control[]{soundTest,soundPick,soundDefault,openFolder,daily,review});
+        var tabs=new TabControl{Dock=DockStyle.Fill};var t1=new TabPage("Alarm geçmişi");var t2=new TabPage("Bilinen devam eden alarmlar");
+        t1.Controls.Add(log);t2.Controls.Add(active);tabs.TabPages.AddRange(new[]{t1,t2});
+        var title=new Label{Text="Merkezi alarm izleme",Font=new Font("Segoe UI",20,FontStyle.Bold),Dock=DockStyle.Fill};
+        layout.Controls.Add(title,0,0);layout.Controls.Add(top,0,1);layout.Controls.Add(settings,0,2);layout.Controls.Add(health,0,3);layout.Controls.Add(summary,0,4);layout.Controls.Add(tabs,0,5);layout.Controls.Add(note,0,6);Controls.Add(layout);
+        var menu=new ContextMenuStrip();menu.Items.Add("İzleme ekranını aç",null,delegate{ShowPanel();});menu.Items.Add("Gerçekten çıkış yap",null,delegate{exit=true;Close();});tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate{ShowPanel();};
+        tray.BalloonTipClicked+=delegate{ShowPanel();};
+        start.Click+=delegate{Begin();};stop.Click+=delegate{Halt("İzleme durduruldu.",false);};refresh.Click+=delegate{RefreshWindows();};soundTest.Click+=delegate{Play("Alarm");};
+        soundPick.Click+=delegate{PickSound();};soundDefault.Click+=delegate{if(mem==null)return;mem.SoundPath="";SaveSettings();};openFolder.Click+=delegate{try{Directory.CreateDirectory(folder);Process.Start("explorer.exe",folder);}catch(Exception ex){MessageBox.Show(ex.Message);}};
+        daily.CheckedChanged+=delegate{if(!initializing&&mem!=null){mem.DailyQuiet=daily.Checked;SaveSettings();}};review.CheckedChanged+=delegate{if(!initializing&&mem!=null){mem.ReviewSound=review.Checked;SaveSettings();}};
+        tick.Tick+=delegate{Poll();};FormClosing+=OnClose;Resize+=delegate{if(WindowState==FormWindowState.Minimized)Hide();};
+        Shown+=delegate{LoadMemory();RefreshWindows();tick.Start();};
+        stop.Enabled=false;
+    }
+    void ShowPanel(){Show();WindowState=FormWindowState.Normal;Activate();}
+    void OnClose(object sender,FormClosingEventArgs e){
+        if(!exit&&e.CloseReason==CloseReason.UserClosing&&monitoring){e.Cancel=true;Hide();tray.ShowBalloonTip(3000,"Otomasyon Alarm","İzleme arka planda devam ediyor. Çıkış için tepsi simgesini kullanın.",ToolTipIcon.Info);return;}
+        monitoring=false;tick.Stop();ClearWorker();tray.Visible=false;tray.Dispose();if(popup!=null&&!popup.IsDisposed)popup.Close();if(player!=null)player.Dispose();
+    }
+    void LoadMemory(){
+        try{mem=Storage.Load(stateFile);initializing=true;daily.Checked=mem.DailyQuiet;review.Checked=mem.ReviewSound;initializing=false;Render();}
+        catch(Exception ex){mem=null;SetHealth("Hafıza okunamadı: "+ex.Message,Color.Firebrick);start.Enabled=false;MessageBox.Show("İzleme başlamadı. Hafıza otomatik silinmedi. "+ex.Message,"Hafıza hatası",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    }
+    void RefreshWindows(){
+        if(monitoring)return;
+        window.Items.Clear();
+        foreach(var h in NativeReader.Windows())window.Items.Add(new WindowChoice{H=h});
+        if(window.Items.Count==1)window.SelectedIndex=0;
+        if(window.Items.Count>1)SetHealth("Birden fazla Trend alarm penceresi var. Tek kaynağı seçin.",Color.DarkOrange);
+        else if(window.Items.Count==0)SetHealth("Trend 963 alarm penceresi bulunamadı.",Color.DarkOrange);
+        start.Enabled=mem!=null&&window.Items.Count>0;stop.Enabled=false;
+    }
+    bool SaveSettings(){
+        try{Storage.Save(stateFile,mem);return true;}
+        catch(Exception ex){Halt("Hafıza yazılamadı — izleme durdu: "+ex.Message,true);mem=null;start.Enabled=false;return false;}
+    }
+    void PickSound(){
+        if(mem==null)return;
+        using(var d=new OpenFileDialog{Filter="WAV ses (*.wav)|*.wav",Title="Ekipman alarm sesi"}){
+            if(d.ShowDialog(this)==DialogResult.OK){
+                try{using(var test=new SoundPlayer(d.FileName)){test.LoadTimeout=3000;test.Load();}mem.SoundPath=d.FileName;if(SaveSettings())Play("Alarm");}
+                catch(Exception ex){MessageBox.Show("Ses okunamadı: "+ex.Message);}
+            }
+        }
+    }
+    void Begin(){
+        var c=window.SelectedItem as WindowChoice;if(c==null){MessageBox.Show("Alarm and Event Processing penceresini seçin.");return;}
+        if(mem==null)return;
+        target=c.H;monitoring=true;fails=0;hadFailure=false;staleSound=false;lastChanged=DateTime.Now;lastGood=DateTime.MinValue;next=DateTime.Now;
+        start.Enabled=refresh.Enabled=window.Enabled=false;stop.Enabled=true;
+        SetHealth("İlk tam liste okunuyor…",Color.DarkOrange);
+    }
+    void Halt(string why,bool critical){
+        monitoring=false;ClearWorker();start.Enabled=mem!=null&&window.Items.Count>0;refresh.Enabled=window.Enabled=true;stop.Enabled=false;
+        SetHealth(why,critical?Color.Firebrick:Color.SlateGray);if(critical){Play("İzleme");ShowNotice("İzleme durdu",why,ToolTipIcon.Error);}
+    }
+    void SetHealth(string value,Color color){health.Text=value;health.ForeColor=color;tray.Text="Otomasyon Alarm - "+(monitoring?"İzleme açık":"İzleme kapalı");}
+    void StartWorker(){
+        if(!NativeReader.IsWindow(target)){
+            var wins=NativeReader.Windows();if(wins.Count==1)target=wins[0];else{Failed("Trend alarm penceresi kapanmış veya birden fazla pencere var.");return;}
+        }
+        try{
+            reportPath=Path.Combine(Path.GetTempPath(),"Trend963Alarm-"+Guid.NewGuid().ToString("N")+".json");
+            var pi=new ProcessStartInfo(Application.ExecutablePath,"--read "+target.ToInt64().ToString(CultureInfo.InvariantCulture)+" \""+reportPath+"\""){UseShellExecute=false,CreateNoWindow=true};
+            worker=Process.Start(pi);workerStart=DateTime.Now;
+        }catch(Exception ex){ClearWorker();Failed(ex.Message);}
+    }
+    void Poll(){
+        if(!monitoring)return;
+        if(worker==null){if(DateTime.Now>=next)StartWorker();return;}
+        if(!worker.HasExited&&(DateTime.Now-workerStart).TotalSeconds<16)return;
+        Snapshot snapshot=null;string error="";
+        if(worker.HasExited&&File.Exists(reportPath)){
+            try{snapshot=Storage.Deserialize<Snapshot>(File.ReadAllText(reportPath));if(snapshot==null)error="Boş okuma sonucu.";}
+            catch(Exception ex){error="Okuma yanıtı geçersiz: "+ex.Message;}
+        }else error="Liste okumada zaman aşımı.";
+        ClearWorker();
+        if(snapshot==null||!String.IsNullOrEmpty(snapshot.Error)||snapshot.Rows==null||snapshot.Rows.Count!=snapshot.NativeCount){Failed(snapshot==null?error:snapshot.Error??"Eksik liste.");return;}
+        try{
+            var now=DateTime.Now;var result=Rules.Apply(mem,snapshot.Rows,now);
+            if((result.Baseline||result.Changed||result.NewCount>0)&&!SaveSettings())return;
+            fails=0;hadFailure=false;lastGood=now;if(result.Changed){lastChanged=now;staleSound=false;}
+            next=now.AddSeconds(5);
+            if(result.Gap){Play("İzleme");ShowNotice("Kayıt aralığı kaçmış olabilir","Önceki listeyle ortak kayıt yok. Alarm geçmişini elle kontrol edin.",ToolTipIcon.Warning);}
+            if(result.Baseline)SetHealth("İlk "+snapshot.NativeCount+" kayıt sessizce hafızaya alındı. Takip açık.",Color.SeaGreen);
+            else if((now-lastChanged).TotalMinutes>=5){
+                SetHealth("5 dk yeni liste kaydı yok — kaynak akışını kontrol edin.",Color.DarkOrange);
+                if(!staleSound){staleSound=true;Play("İzleme");ShowNotice("Kaynak akışı kontrolü","5 dakikadır yeni kayıt görünmedi. Bu tek başına donma kanıtı değildir.",ToolTipIcon.Warning);}
+            }else SetHealth("İzleme açık • "+snapshot.NativeCount+" satır • Son başarılı okuma "+now.ToString("HH:mm:ss"),Color.SeaGreen);
+            if(result.Alerts.Count>0){
+                bool alarm=result.Alerts.Any(a=>a.Category!="Haberleşme"&&a.Category!="İncelenecek olay");
+                string category=alarm?"Alarm":result.Alerts.Any(a=>a.Category=="Haberleşme")?"Haberleşme":"İzleme";
+                var first=result.Alerts.First(a=>alarm?(a.Category!="Haberleşme"&&a.Category!="İncelenecek olay"):(category=="Haberleşme"?a.Category=="Haberleşme":true));
+                Play(category);ShowNotice(result.Alerts.Count+" yeni uyarı",first.Module+" — "+first.Description+(result.Alerts.Count>1?" ve diğerleri":""),alarm?ToolTipIcon.Error:ToolTipIcon.Warning);
+            }
+            Render();
+        }catch(Exception ex){Halt("İzleme işleme hatası: "+ex.Message,true);}
+    }
+    void Failed(string why){
+        fails++;next=DateTime.Now.AddSeconds(5);SetHealth("Veri okunamadı ("+fails+") — "+why,Color.Firebrick);
+        if(fails>=2&&!hadFailure){hadFailure=true;Play("İzleme");ShowNotice("İzleme kesildi","Trend alarm listesi okunamıyor. Mevcut alarm sistemi kontrol edilmeli.",ToolTipIcon.Warning);}
+    }
+    void ClearWorker(){
+        if(worker!=null){try{if(!worker.HasExited){worker.Kill();worker.WaitForExit(1000);}}catch{}worker.Dispose();worker=null;}
+        if(reportPath!=null){try{File.Delete(reportPath);}catch{}reportPath=null;}
+    }
+    void Play(string category){
+        try{
+            if(category=="Alarm"&&mem!=null&&!String.IsNullOrWhiteSpace(mem.SoundPath)&&File.Exists(mem.SoundPath)){
+                if(player!=null){player.Stop();player.Dispose();}player=new SoundPlayer(mem.SoundPath);player.Play();
+            }else if(category=="Alarm")SystemSounds.Hand.Play();
+            else if(category=="Haberleşme")SystemSounds.Exclamation.Play();
+            else SystemSounds.Asterisk.Play();
+        }catch{SystemSounds.Exclamation.Play();}
+    }
+    void ShowNotice(string title,string message,ToolTipIcon icon){
+        try{tray.ShowBalloonTip(7000,title,message.Length>240?message.Substring(0,240):message,icon);}catch{}
+        try{
+            if(popup!=null&&!popup.IsDisposed)popup.Close();
+            popup=new AlertPopup(title,message,icon==ToolTipIcon.Error);popup.Show();
+        }catch{}
+    }
+    void Render(){
+        if(mem==null)return;
+        summary.Text="Bilinen açık: "+mem.Incidents.Values.Count(x=>x.Active)+"  |  Son başarılı liste: "+(mem.LastRead??"—")+"  |  Son liste değişikliği: "+(mem.LastNew??"—")+"  |  Hafıza: yerel JSON";
+        log.SuspendLayout();active.SuspendLayout();
+        try{
+            log.Rows.Clear();foreach(var e in mem.Log.Take(500)){
+                int index=log.Rows.Add(e.Time,e.Module,e.Description,e.Controller,e.Category,e.Result);
+                if((e.Result??"").StartsWith("Yeni alarm")|| (e.Result??"").StartsWith("Uyarı ("))log.Rows[index].DefaultCellStyle.ForeColor=Color.Firebrick;
+                if((e.Result??"").StartsWith("Düzeldi"))log.Rows[index].DefaultCellStyle.ForeColor=Color.SeaGreen;
+            }
+            active.Rows.Clear();foreach(var i in mem.Incidents.Values.Where(x=>x.Active).OrderByDescending(x=>x.LastSeen)){
+                active.Rows.Add(i.LastTime,i.Module,i.Description,i.Controller,i.Category,i.Category=="Haberleşme"?"Son görülen / kesin kapanış yok":"Son görülen açık");
+            }
+        }finally{log.ResumeLayout();active.ResumeLayout();}
+    }
+}
+sealed class AlertPopup:Form {
+    protected override bool ShowWithoutActivation {get{return true;}}
+    public AlertPopup(string title,string text,bool severe){
+        Text="Otomasyon Alarm";FormBorderStyle=FormBorderStyle.FixedToolWindow;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;Size=new Size(410,185);
+        var area=Screen.PrimaryScreen.WorkingArea;Location=new Point(area.Right-Width-16,area.Top+16);
+        BackColor=Color.White;
+        var heading=new Label{Text=title,Font=new Font("Segoe UI",14,FontStyle.Bold),ForeColor=severe?Color.Firebrick:Color.DarkOrange,Dock=DockStyle.Top,Height=38,Padding=new Padding(12,8,8,0)};
+        var body=new Label{Text=text,Dock=DockStyle.Fill,Font=new Font("Segoe UI",10),Padding=new Padding(12,6,12,6),AutoEllipsis=true};
+        var close=new Button{Text="Kapat",Dock=DockStyle.Bottom,Height=35};close.Click+=delegate{Close();};
+        Controls.Add(body);Controls.Add(close);Controls.Add(heading);
+        var timer=new System.Windows.Forms.Timer{Interval=18000};timer.Tick+=delegate{timer.Stop();Close();};FormClosed+=delegate{timer.Dispose();};timer.Start();
+    }
+}
+static class Program {
+    static EventRow Sample(string time,string name,string desc){
+        EventRow r;
+        if(!Rules.Parse(time,"Priority: No priority; Module label: "+name+"; Description: "+desc+"; Site Name: Demo; LAN Name: Demo LAN; OS Name: Demo controller",out r))throw new Exception("Parser");
+        return r;
+    }
+    static void Check(bool v,string msg){if(!v)throw new Exception(msg);}
+    static int SelfTest(){
+        string dir=Path.Combine(Path.GetTempPath(),"TrendAlarmSelfTest-"+Guid.NewGuid().ToString("N"));
+        try{
+            var t=new DateTime(2026,12,29,12,0,0);
+            var old=Sample("29 Aralık 2026 Salı 11:59:00","DEMO Klima","DIGIN ON OCCURRED");
+            var cleared=Sample("29 Aralık 2026 Salı 12:00:00","DEMO Klima","DIGIN ON CLEARED");
+            var again=Sample("29 Aralık 2026 Salı 12:01:00","DEMO Klima","DIGIN ON OCCURRED");
+            var next=Sample("29 Aralık 2026 Salı 12:02:00","DEMO Donma","DIGIN ON OCCURRED");
+            var normal=Sample("29 Aralık 2026 Salı 12:03:00","DEMO Ölçüm","Automatic data recording OK");
+            var com=Sample("29 Aralık 2026 Salı 12:04:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
+            var com2=Sample("29 Aralık 2026 Salı 12:05:00","DEMO Supervisor","Internetwork DEMO Deaf Ethernet Node");
+            var m=new Memory();
+            Check(Rules.Apply(m,new List<EventRow>{old},t).Alerts.Count==0,"baseline silence");
+            Check(Rules.Apply(m,new List<EventRow>{cleared,old},t.AddMinutes(1)).Alerts.Count==0,"clear silence");
+            Check(Rules.Apply(m,new List<EventRow>{again,cleared,old},t.AddMinutes(2)).Alerts.Count==0,"same day recurrence");
+            var r=Rules.Apply(m,new List<EventRow>{normal,next,again,cleared,old},t.AddMinutes(3));Check(r.Alerts.Count==1&&r.Alerts[0].Category=="Donma","distinct fault");
+            Check(Rules.Apply(m,new List<EventRow>{com,normal,next,again,cleared,old},t.AddMinutes(4)).Alerts.Count==1,"communication");
+            string file=Path.Combine(dir,"memory.json");Storage.Save(file,m);m=Storage.Load(file);
+            Check(Rules.Apply(m,new List<EventRow>{com2,com,normal,next,again,cleared,old},t.AddMinutes(5)).Alerts.Count==0,"persistent duplicate");
+            Check(Rules.Apply(m,new List<EventRow>{com2},t.AddMinutes(6)).Gap==false,"overlap");
+            var gap=Sample("29 Aralık 2026 Salı 12:06:00","DEMO Yeni","HIGH VALUE OCCURRED");
+            Check(Rules.Apply(m,new List<EventRow>{gap},t.AddMinutes(7)).Gap,"gap");
+            var round=Storage.Deserialize<Snapshot>(Storage.Serialize(new Snapshot{Rows=new List<EventRow>{gap},NativeCount=1}));
+            Check(round.Rows[0].Id==gap.Id,"worker JSON");
+            var m2=new Memory();Rules.Apply(m2,new List<EventRow>{old},t);
+            Rules.Apply(m2,new List<EventRow>{cleared,old},t.AddMinutes(1));
+            Check(Rules.Apply(m2,new List<EventRow>{again,cleared,old},t.AddDays(1)).Alerts.Count==1,"next day occurrence");
+            return 0;
+        }catch(Exception ex){string path=Environment.GetEnvironmentVariable("TREND_TEST_LOG");if(!String.IsNullOrEmpty(path))File.WriteAllText(path,ex.ToString());return 2;}
+        finally{try{Directory.Delete(dir,true);}catch{}}
+    }
+    [STAThread] static int Main(string[] args){
+        if(args.Length==1&&args[0]=="--self-test")return SelfTest();
+        if(args.Length==3&&args[0]=="--read"){
+            try{IntPtr h=new IntPtr(Int64.Parse(args[1],CultureInfo.InvariantCulture));var snap=NativeReader.Read(h);File.WriteAllText(args[2],Storage.Serialize(snap));return 0;}
+            catch{return 1;}
+        }
+        bool unique;using(var mutex=new Mutex(true,"Local\\OtomasyonAlarm.Trend963.Pilot",out unique)){
+            if(!unique){MessageBox.Show("Merkezi izleme zaten açık. Sistem tepsisindeki simgesine bakın.");return 0;}
+            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new MainForm());return 0;
+        }
+    }
+}
+}

@@ -1,0 +1,25 @@
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.5)
+
+Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
+
+## İlk kullanım
+
+1. Kurumun BT yetkilisi kaynak kodunu ve EXE'yi inceleyip kullanım onayı vermelidir. Trend yönetici yetkisiyle çalışıyorsa BT'nin onayladığı eşdeğer yetkiyle başlatın; güvenlik ayarlarını değiştirmeyin. Otomatik yükseltme veya kurulum yoktur.
+2. Trend 963'te Incoming Alarms sekmesini açık bırakın. Başka pencere önünüzde olabilir. Trend kapatılır, sekme değiştirilir veya listesi okunamazsa izleme hatası oluşur. Küçültülmüş, kilitli veya uzak masaüstü bağlantısı kopmuş durumda çalışması henüz doğrulanmamıştır.
+3. Trend963Alarm.exe'yi açın; doğru Alarm and Event Processing penceresini seçin. Sesi dene ile Windows sesinin duyulduğunu doğrulayın. İsterseniz ekipman uyarısı için WAV seçin.
+4. İzlemeyi başlat düğmesine basın. İlk tam liste sessizce hafızaya alınır. Sonraki yeni kayıtlar izlenir. Her tam okuma arasında yaklaşık 5 saniye beklenir; okuma süresi eklenir. Liste iki kez tutarlı biçimde okunamazsa kısmi kayıtlar işlenmez.
+5. Yeni alarmda yerel Windows sesi, tepsi bildirimi ve dikkat penceresi gösterilir; aynı taramada birden çok yeni olay varsa tek bir ses ve uyarı grubuyla birlikte geçmişe ayrı ayrı yazılır. Uygulamayı küçültmek veya X ile kapatmak izlemeyi tepsiye gizler; tepsi menüsünden gerçekten çıkılabilir. Bilgisayar kapanınca izleme durur; yeniden açıldığında programı yeniden başlatın. Kalıcı hafıza aynı Windows kullanıcı hesabında korunur.
+6. Gerçek arıza üretmeyin veya kontrolör ayarını değiştirmeyin. Yetkili personelle olağan yeni kayıtları ve Trend listesiyle eşleşmesini gözleyin; bağlantı/izleme hatalarını da test ortamında doğrulayın.
+
+## Alarm kuralları
+
+- OCCURRED, CLEARED: Kaynak (site/LAN/kontrolör/ekipman), açıklama türü ve olay zamanı ayrı tutulur. İlk 100 kayıt sessizce başlangıç hafızası olur. OCCURRED ilk kez görülürse ses + bildirim; devam eden alarmda ses yok. CLEARED yalnız eşleşen durumu kapatır. Listeden düşme veya ekranın kapanması düzelme kabul edilmez.
+- Aynı gün tekrarını sustur varsayılan açık (kullanıcı isteği). Aynı olay düzelip yeniden oluşsa bile gün içinde ikinci ses çalmaz; geçmişe yazılır. Sonraki gün gerçek yeni oluşum uyarı verir. Devam eden alarm gece yarısında yeniden çalmaz. Kritik olayların tekrarlarını kaçırmamak için bu seçeneği kapatmayı değerlendirin.
+- Haberleşme sorunu ayrı ses ile bildirilebilir; tekrarlayan aynı iletişim mesajı tekrar ötmez. Haberleşme kapanışı kaynakta açıkça eşleşmedikçe otomatik düzelme varsayılmaz.
+- Automatic data recording OK ve Scheduler command completed rutin olarak sessizdir. Diğer tanınmayan kayıtlar “İncelenecek olay” olarak gösterilir; varsayılan inceleme sesi açık, aynı gün aynı tanımsız mesaj tekrar ötmez. Bu kayıtlar arıza olarak kesin sınıflandırılmaz.
+- Kaynak iki kez okunamazsa ayrı uyarı; önceki ve yeni 100'lük liste arasında hiç ortak kayıt yoksa kayıt boşluğu uyarısı; 5 dakika yeni liste kaydı yoksa kontrol uyarısı. Bu son ikisi tek başına arıza veya donma kanıtı değildir.
+- Kaynakta yapılandırılmamış ekipman değerleri okunmaz. Yüzde 92 su deposu ölçümü, Trend bu eşikte alarm oluşturmuyorsa bu programca hesaplanmaz; ayrı şema takip uygulaması gerekir.
+
+## Hafıza / veri koruma
+
+Hafıza aynı Windows kullanıcısının %LOCALAPPDATA%\OtomasyonAlarm\Trend963\memory.json dosyasında tutulur. Atomik güncelleme, bir önceki .bak yedeği, maksimum 1000 olaylık görünür geçmiş, 3 günlük/20 bin kayıtlık yinelenen olay havuzu ve devam eden bilinen alarm durumu bulunur. Bozuk hafıza otomatik silinmez. Kayıp erişim sırasında alarmlar kaçabilir; ilk açılışta son 100 kayıt öncesindeki aktif arızalar bilinmez. Hiçbir veri internete aktarılmaz. İzinler değiştirilmez; kaynak uygulamaya kontrol, tıklama, onay, bellek yazma ve SQL işlemi yapılmaz.
