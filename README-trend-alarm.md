@@ -1,4 +1,4 @@
-# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.3)
+# Otomasyon Alarm — Trend 963 merkezi izleme (pilot 0.6.4)
 
 Bu bağımsız yardımcı izleme yazılımı, Trend 963'ün **Alarm and Event Processing > Incoming Alarms** penceresindeki son 100 olayı standart Windows liste erişilebilirlik arayüzünden salt okunur olarak alır. Test 0.4 ile gerçek sahada satır verilerinin okunabildiği görülmüş, ancak bu sürekli izleme sürümü sahada henüz doğrulanmamıştır. Asıl Trend 963 alarm sistemini, operatör gözetimini ve kurumun bakım/acil durum prosedürlerini değiştirmez veya onların yerine geçmez.
 
@@ -100,3 +100,8 @@ Hızlı (2 saniyeden kısa) tutarlılık kontrolünde listenin okuma sırasında
 ## 0.6.3 — DONMA ve ARIZA metin uyarısı
 
 Yeni okunan kaydın ekipman adı veya açıklaması DONMA/ARIZA içeriyorsa artık OCCURRED şartı yoktur. Örneğin DONMA RESET ve açıklamada `W14 changed from Off to On` yer alan uzaktan komut kaydı ilk kez görülünce sesli ve görsel bir **kelime uyarısı** verir. Açıklamadaki `On to Off` geçişi ve yönü belirsiz uzaktan komut uyarı üretmez. Bu uyarı gerçek aktif arıza veya başarılı reset kanıtı değildir; bilinen aktif arızalar listesine eklenmez. Açık CLEARED/düzelme, ARIZA YOK/DONMA YOK, rutin otomatik veri kaydı, önceki filtre/IGK pompa istisnaları ve sıradan HIGH/LOW sessiz kalır. Aynı kaynak/nokta/kelime için günlük susturma uygulanır; aynı satır tekrar okununca ötmez, hafıza yeniden açılışta korunur. İlk bağlantının mevcut kayıtları sessiz başlangıç hafızasına alınır. Önceden işlenmiş eski satırlar yükseltme sonrası tekrar bildirilmez. ASP/VANT reset sonrası gerçek yeni OCCURRED ayrı bildirim olmaya devam eder. Kaynak okuma ve performans koruması değişmedi. Canlı Trend bağlantısı ve ses saha bilgisayarında doğrulanmalıdır.
+
+
+## 0.6.4 — Ana tesis ARIZA ve ısıtıcı ALARM/TIMEOUT
+
+Ana tesis ekranındaki kazan, chiller, kule fanları, GEN, absorbsiyon chiller, HEX, AKT ve su depoları gibi ekipmanlarda ARIZA kelimesi tek başına yeterlidir; ek DONMA veya OCCURRED şartı yoktur. ARIZA YOK ve On to Off sessizdir. Önceki DONMA/ARIZA kuralına dokunulmadan, elektrikli ısıtıcı etiketiyle ALARM/TIMEOUT kayıtları ve belirtilen klima/fan/FK/egzoz ALARM kayıtları da kelime uyarısına dahil edildi. Normal FK geri beslemesi, ayar/set noktası, start/stop, filtre ve IGK pompa istisnaları ile mevcut hafıza/ses ve okuma koruması korunur. Bu uygulama şemadaki görsel etiketlerin kendisini değil, Trend'in merkezi Incoming Alarms listesinde üretilen kayıtları okur. Yeni olay üretmeyen mevcut kırmızı saha göstergeleri ve yüzde 92 depo canlı ölçümü bu kaynakla doğrudan izlenemez. Gerçek sahada doğrulama yapılana dek yardımcı izleme asli alarm sisteminin yerine geçmez.

@@ -234,6 +234,15 @@ internal static class Rules {
             Has(t,@"\b(ARIZA YOK|ALARM YOK|DONMA YOK|NO ALARM|NO FAULT|FAULT FREE)\b"))return "";
         if(Has(t,@"\bDONMA\w*\b"))return "Donma";
         if(Has(t,@"\bARIZA\w*\b"))return "Arıza";
+        // Keep the main plant's fault-word rule unchanged. Extend only the
+        // explicitly requested heater / HVAC / exhaust / FK alarm vocabulary.
+        if(Has(t,@"\b(ALARM\s+(SET|LIMIT|THRESHOLD|ESIK\w*|AYAR\w*)|TIMEOUT\s+(SET|LIMIT))\b"))return "";
+        if(IsHeater(m)&&Has(t,@"\b(TIME\s*[- ]?\s*OUT|T\.?\s*OUT|ZAMAN ASIMI)\b"))return "Timeout";
+        if((IsHeater(m)||IsAhu(m)||IsExhaust(m)||IsAspiratorOrFan(m)||IsFk(m))&&
+            !IsPlant(m)&&Has(t,@"\b(ALARM\w*|ALM)\b"))return "Alarm";
+        // A bare FK point switched On can be a configured alarm; don't treat
+        // speed/feedback/run-state or an arbitrary FK command as a fault.
+        if(TurnsOn(d)&&IsAhuFan(m)&&IsFk(m)&&!NormalSignal(m)&&Has(m,@"\bFK\s*$"))return "FK";
         return "";
     }
     static bool KeywordOnly(string m,string d){

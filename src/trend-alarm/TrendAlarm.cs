@@ -12,7 +12,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm - Trend 963 Merkezi İzleme")]
-[assembly:System.Reflection.AssemblyVersion("0.6.3.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.4.0")]
 namespace TrendAlarm {
 sealed class MainForm:Form {
     static readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OtomasyonAlarm","Trend963");
@@ -53,7 +53,7 @@ sealed class MainForm:Form {
     }
     public MainForm(EventWaitHandle activation){
         activateEvent=activation;ShowInTaskbar=true;
-        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.3)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
+        Text="Otomasyon Alarm • Trend 963 (Pilot 0.6.4)";Size=new Size(1280,740);MinimumSize=new Size(850,540);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=8};
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,42));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,28));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,29));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,26));
         var top=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,Padding=new Padding(0,3,0,3)};
@@ -581,7 +581,7 @@ static class Program {
             foreach(string label in new[]{"CH-TM-DEMO Chiller Arıza","KULE-1 FAN-1 Arıza","GEN-01 Arıza","ABS CH-DEMO Alarm","HEX-TM-DEMO Alarm","AKT-1 Alarm","ACT-TM-DEMO Alarm","YANGIN HATTI BASINCI","KULLANIM SUYU DEPOSU","BJ-TM-DEMO Buhar Jen Alarm"}){
                 Check(Rules.FocusGroup(label+" Arıza","DIGIN ON OCCURRED")=="Ana tesis","main plant alias: "+label);
             }
-            Check(Rules.FocusGroup("DEMO ELK ISITICI","TIMEOUT")=="Elektrikli ısıtıcı","unstructured explicit timeout");
+            Check(Rules.FocusGroup("DEMO ELK ISITICI","TIMEOUT")=="Kelime uyarısı","unstructured explicit heater timeout");
             Check(Rules.FocusGroup("KS-DEMO-01 Arıza","Automatic data recording OK")=="","fault named point routine not inferred");
             Check(Rules.FocusGroup("KS-DEMO-01 Arıza Yok","DIGIN ON OCCURRED")=="","negative state");
             m3.IncludeOther=true;Check(!Rules.Important(m3,"Arıza","KS-DEMO-01 Filtre Arıza","DIGIN ON OCCURRED"),"filter exclusion even with opt-in");
@@ -748,6 +748,36 @@ static class Program {
             var baselineKeyword=new Memory();
             Check(Rules.Apply(baselineKeyword,new List<EventRow>{frostReset},t.AddHours(5)).Alerts.Count==0,"initial keyword baseline silent");
             Check(Rules.Apply(baselineKeyword,new List<EventRow>{frostAgain,frostReset},t.AddHours(5).AddMinutes(1)).Alerts.Count==0,"initial keyword does not repeat same day");
+            // Exact main-screen equipment families: a plain ARIZA word alone
+            // is sufficient, including an OFF->ON source event. No DONMA required.
+            var plantMem=new Memory();Rules.Apply(plantMem,new List<EventRow>(),t);
+            var plantLabels=new[]{"KAZAN-1","CHILLER-1","KULE-1 FAN-1","GEN-01","GEN-02","ABS CH-THM-6","HEX-TM-3.1","AKT-1","HAM SU DEPOSU"};
+            var plantRows=plantLabels.Select((label,i)=>Sample("2026-12-29 17:10:"+i.ToString("00"),label,"Arıza")).ToList();
+            for(int i=0;i<plantLabels.Length;i++)plantRows.Add(Sample("2026-12-29 17:11:"+i.ToString("00"),plantLabels[i]+" Arıza Yok","DIGIN ON OCCURRED"));
+            plantRows.Add(Sample("2026-12-29 17:12:00","GEN-03 Arıza","[Remote command by DEMO] W14 changed from Off to On"));
+            plantRows.Add(Sample("2026-12-29 17:12:01","CHILLER-9 Arıza","[Remote command by DEMO] W14 changed from On to Off"));
+            plantRows.Add(Sample("2026-12-29 17:12:02","KAZAN-9 Çıkış Sıcaklığı","LOW VALUE OCCURRED"));
+            var plantResult=Rules.Apply(plantMem,plantRows,t.AddHours(5).AddMinutes(12));
+            Check(plantResult.Alerts.Count==plantLabels.Length+1&&plantResult.Alerts.All(x=>x.Category=="Kelime uyarısı: Arıza"),"main plant ARIZA alone, no ARIZA YOK or reverse or ordinary low");
+            Check(Rules.Apply(plantMem,plantRows,t.AddHours(5).AddMinutes(13)).Alerts.Count==0,"main plant keyword repeat stays silent");
+            var heatMem=new Memory();Rules.Apply(heatMem,new List<EventRow>(),t);
+            var heatRows=new List<EventRow>{
+                Sample("2026-12-29 17:14:01","KS-DEMO ELK ISITICI ALARM","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:02","EH-01 TIMEOUT","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:03","ELEKTRİKLİ ISITICI-02 ARIZA","Digital input status"),
+                Sample("2026-12-29 17:14:04","KS-DEMO ASP-1 ALARM","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:05","KS-DEMO VANT-2 FK","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:06","EF-DEMO-01 ALARM","Digital input status"),
+                Sample("2026-12-29 17:14:07","EH-02 ALARM","[Remote command by DEMO] W14 changed from On to Off"),
+                Sample("2026-12-29 17:14:08","EH-03 ALARM YOK","Digital input status"),
+                Sample("2026-12-29 17:14:09","KS-DEMO FILTRE ALARM","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:10","KS-DEMO ASP-1 FK Feedback","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:11","EH-04 ALARM SET","[Remote command by DEMO] W14 changed from Off to On"),
+                Sample("2026-12-29 17:14:12","KS-DEMO ELK ISITICI START STOP","[Remote command by DEMO] W14 changed from Off to On")
+            };
+            var heatResult=Rules.Apply(heatMem,heatRows,t.AddHours(5).AddMinutes(14));
+            Check(heatResult.Alerts.Count==6&&heatResult.Alerts.All(x=>heatRows.Take(6).Any(y=>x.Module==y.Module)),"heater ALARM/TIMEOUT/ARIZA and selected fan/FK/exhaust words, routine excluded");
+            Check(Rules.Apply(heatMem,heatRows,t.AddHours(5).AddMinutes(15)).Alerts.Count==0,"heater and fan keyword repeats muted");
             m3.SoundPath="demo.wav";m3.SoundName="Demo.wav";
             Storage.Save(file,m3);var read=Storage.Load(file);
             Check(read.IncludeValues&&!read.IncludeCommunication&&!read.ReviewSound&&read.SoundName=="Demo.wav"&&read.SoundPath=="demo.wav","settings persistence");
