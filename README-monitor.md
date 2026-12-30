@@ -1,3 +1,14 @@
+# Otomasyon Alarm 0.8.3 — Salt okunur Java Access Bridge tanılaması
+
+Ana ekran veya Otomatik keşif • Explorer içindeki **Java uyumluluk testi** düğmesini açın. Mevcut açık IE/Java şemasını seçin; Explorer köprüsünden açarsanız kendi köprünüz varsayılan seçilir. Giriş ekranında değil, açık ekipman şemasında olduğunuzu onaylayıp **İki okumayı başlat** deyin. Başka uygulamalarla çalışabilirsiniz. Bu yalnız tanılamadır; otomatik tıklama veya alarm izlemesi başlatmaz. Otomatik keşif ile eşzamanlı çalıştırılmaz.
+
+- Mevcut WindowsAccessBridge-32.dll, yerel Windows x86 sistem klasöründe veya Program Files (x86)/Java kurulumlarının bin dizinlerinde aranır. x86 istemci, -32 adlı modern köprü ABI'sindeki 64 bit nesne referanslarını kullanır. Java yüklenmez, jabswitch çalıştırılmaz, güvenlik/registry değiştirilmez. DLL varlığı etkin Java applet erişimi demek değildir.
+- İzole alt süreçte Windows mesaj kuyruğu işlenir; hedef pencere ve uygun SunAwt Java çocuklarında isJavaWindow ve doğrudan salt okunur context sorgusu denenir. Düğüm, güvenli etiket ve ekipman/durum ipucu sayıları iki örnekte ayrı raporlanır. Şifre/ düzenlenebilir alanlar atlanır. Ham metin, değer, URL ve ekipman kodu rapora yazılmaz. Parola istenmez.
+- Hedefin ön plan durumu okuma başlangıcı/bitişinde ölçülür; iki arka plan örneği sürekli veya güncel veri garantisi değildir. Sınır: örnek başına 140 düğüm, 12 derinlik, 20 aday ve yaklaşık 10 saniye (tek native çağrı uzayabilir); 45 saniye genel süre sınırı ile yalnız test alt süreci sonlandırılır. Normal okumalarda JAB nesne referansları bırakılır, zaman aşımında son örneğin tamamen bitmesi garanti değildir. Ana Trend/Java işlemleri kapatılmaz.
+- **Kopyala** ve **TXT kaydet** ile sonuç paylaşılabilir. Sonuçta kök veya etiket bulunamaması, mevcut otomasyonun sağlıklı olduğu anlamına gelmez. Ekipman/durum ipuçları birbiriyle eşleşmiş canlı değerler değildir. Sahada gerçek kaynak henüz doğrulanmadı; 0.8.2 alarm, OCR, saat planı, hafıza ve XLSX kodları korunur.
+
+Windows CI sentetik ABI/okuma/referans bırakma/gizlilik/olumsuz sonuç ve geçersiz hedef testleri yapar. Gerçek JRE, Trend applet, arka plan güncelliği ve bütün sayfalar saha testi gerektirir. API belgesi: https://docs.oracle.com/javase/8/docs/technotes/guides/access/jab/api.html
+
 # Otomasyon Alarm 0.8.2 — Java geçişi ve tanılama düzeltmesi (pilot)
 
 - Ana menü tanındıktan sonra Java tuvaline doğrulanmış hedefli hareket, basma ve bırakma iletileri gönderilir. Fiziksel fare hareket ettirilmez, başka pencereye odak verilmez. Aynı düğmeye yeniden tıklamadan gecikmeli sayfa çizimi dört okumaya kadar beklenir. Geçişi onaylamak için iki geçerli, uyumlu yapısal okuma gerekir. Boş ya da değişmemiş sayfa başarı sayılmaz.

@@ -58,7 +58,8 @@ internal sealed class AutoForm:Form {
     readonly NumericUpDown wait=new NumericUpDown{Minimum=2,Maximum=60,Value=5,Width=50};
     readonly Label status=new Label{Dock=DockStyle.Bottom,Height=55,Padding=new Padding(8),BackColor=Color.FromArgb(224,240,249)};
     readonly Label summary=new Label{Dock=DockStyle.Bottom,Height=32,Padding=new Padding(6),ForeColor=Color.DarkSlateGray};
-    readonly FlowLayoutPanel nav,bar;readonly Button discover,select,start,arm,stop,export,issuesButton;
+    readonly FlowLayoutPanel nav,bar;readonly Button discover,select,start,arm,stop,export,issuesButton,jabButton;
+    JabDiagnosticForm jabForm;
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1000};
     readonly string settingsPath=Path.Combine(Store.Dir,"otomatik_kesif.json"),memoryPath=Path.Combine(Store.Dir,"otomatik_hafiza.json"),reportPath=Path.Combine(Store.Dir,"otomatik_son_rapor.xlsx");
     AutoSettings data;Memory memory;CancellationTokenSource cancel;BackgroundWorker worker;bool armed,closing,storageError,discovering;DateTime next;
@@ -92,7 +93,11 @@ internal sealed class AutoForm:Form {
         discover=Ui.Button("1. Ekipmanları keşfet",delegate{Discover();});select=Ui.Button("2. Ekipman / saat listesi",delegate{Choose();});
         start=Ui.Button("3. Şimdi tara",delegate{StartScan();});arm=Ui.Button("Planı etkinleştir",delegate{Arm();});stop=Ui.Button("Durdur",delegate{Stop();});
         export=Ui.Button("Son rapor / XLSX",delegate{Report();});issuesButton=Ui.Button("Keşif hataları / Tanılama",delegate{ShowIssues();});
-        bar=Ui.Buttons(discover,select,start,arm,stop,export,issuesButton);
+        jabButton=Ui.Button("Java uyumluluk testi",delegate{
+            if(worker!=null||armed||jabForm!=null)return;
+            jabForm=new JabDiagnosticForm(Handle);jabForm.FormClosed+=delegate{jabForm=null;if(!closing)Render();};jabForm.Show(this);Render();
+        });
+        bar=Ui.Buttons(discover,select,start,arm,stop,export,issuesButton,jabButton);
         Controls.Add(browser);Controls.Add(summary);Controls.Add(status);Controls.Add(bar);Controls.Add(nav);
         address.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Connect();}};
         browser.DocumentCompleted+=delegate{
@@ -109,7 +114,7 @@ internal sealed class AutoForm:Form {
         browser.NewWindow+=delegate(object s,CancelEventArgs e){e.Cancel=true;if(worker!=null||armed)Stop("TMS ayrı bir tarayıcı penceresi açmayı istedi. Bu işlem doğrulanamadı; tarama durdu.");};
         timer.Tick+=delegate{if(armed&&worker==null&&DateTime.Now>=next)StartScan();};timer.Start();
         FormClosing+=delegate(object s,FormClosingEventArgs e){
-            closing=true;armed=false;timer.Stop();if(worker!=null){e.Cancel=true;cancel.Cancel();status.Text="Tarama sonlandırılıyor; hafıza korunuyor…";return;}
+            closing=true;if(jabForm!=null)jabForm.Close();armed=false;timer.Stop();if(worker!=null){e.Cancel=true;cancel.Cancel();status.Text="Tarama sonlandırılıyor; hafıza korunuyor…";return;}
             timer.Dispose();Audio.Stop();SaveSettings();
         };
         Shown+=delegate{status.Text=storageError?"Hafıza hatası. Mevcut dosyalar değiştirilmeyecek.":"TMS adresini girip Bağlan'a basın; yalnızca görüntüleme yetkili oturum kullanın.";};
@@ -135,7 +140,7 @@ internal sealed class AutoForm:Form {
         catch(Exception ex){storageError=true;armed=false;if(cancel!=null)cancel.Cancel();status.Text="Hafıza kayıt hatası: "+ex.Message;return false;}
     }
     void Render(){
-        bool busy=worker!=null||armed;nav.Enabled=!busy;discover.Enabled=!busy&&!storageError;select.Enabled=!busy&&!storageError;start.Enabled=!busy&&!storageError&&data.Entries.Any(x=>x.Selected);arm.Enabled=start.Enabled;
+        bool busy=worker!=null||armed;nav.Enabled=!busy&&jabForm==null;jabButton.Enabled=!busy&&jabForm==null;discover.Enabled=!busy&&jabForm==null&&!storageError;select.Enabled=!busy&&jabForm==null&&!storageError;start.Enabled=!busy&&jabForm==null&&!storageError&&data.Entries.Any(x=>x.Selected);arm.Enabled=start.Enabled;
         stop.Enabled=busy;export.Enabled=worker==null&&!armed&&File.Exists(reportPath);issuesButton.Enabled=worker==null&&!armed;
         summary.Text="Keşfedilen: "+data.Entries.Count+"  |  Seçilen: "+data.Entries.Count(x=>x.Selected)+"  |  ✓ Okunan: "+data.Entries.Count(x=>x.Status.StartsWith("✓"))+"  |  "+(armed?"Sonraki tarama: "+next.ToString("dd.MM HH:mm"):"Plan pasif");
     }
