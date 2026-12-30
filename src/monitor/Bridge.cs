@@ -165,7 +165,7 @@ internal sealed class BridgeSession {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder s,int n);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr h);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
     readonly IntPtr form,browser;readonly CancellationToken token;
     readonly Dictionary<string,Box> menuLocations=new Dictionary<string,Box>();
     public BridgeSession(IntPtr f,IntPtr b,CancellationToken c){form=f;browser=b;token=c;}
@@ -209,7 +209,11 @@ internal sealed class BridgeSession {
         Point local,confirm;var child=Canvas(point,out local);Guard();
         if(Bounds(browser)!=b||Canvas(point,out confirm)!=child||confirm!=local)throw new IOException("Java bağlantısı hareket etti.");
         var xy=new IntPtr(local.X|(local.Y<<16));Guard();
-        if(!PostMessage(child,0x201,new IntPtr(1),xy)||!PostMessage(child,0x202,IntPtr.Zero,xy))throw new IOException("Java bağlantısına tıklanamadı.");
+        // AWT hover/target processing precedes its press/release. Keep all input
+        // inside the verified Java child; never move the physical mouse or focus another window.
+        if(!PostMessage(child,0x200,IntPtr.Zero,xy))throw new IOException("Java hareket iletisi gönderilemedi. Windows kodu: "+Marshal.GetLastWin32Error());
+        if(!PostMessage(child,0x201,new IntPtr(1),xy))throw new IOException("Java basma iletisi gönderilemedi. Windows kodu: "+Marshal.GetLastWin32Error());
+        if(!PostMessage(child,0x202,IntPtr.Zero,xy))throw new IOException("Java bırakma iletisi gönderilemedi. Windows kodu: "+Marshal.GetLastWin32Error());
     }
     public void Navigate(BridgeProfile profile,BridgeTarget target){
         BridgeMenuItem chosen;string current;string titleImage;

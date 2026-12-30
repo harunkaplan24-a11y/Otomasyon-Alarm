@@ -33,6 +33,13 @@ internal static class AutoTests {
     public static int Run(){
         string log=Environment.GetEnvironmentVariable("OA_AUTO_LOG");
         try{
+            var origin="http://tms.example";var current=new Uri(origin+"/schematics");
+            Check(AutoForm.AllowedNavigation(new Uri(origin+"/next"),current,origin),"same origin allowed");
+            Check(AutoForm.AllowedNavigation(new Uri("javascript:void(0)"),current,origin)&&AutoForm.AllowedNavigation(new Uri("about:blank"),current,origin),"trusted document internal navigation");
+            Check(!AutoForm.AllowedNavigation(new Uri("https://other.example/"),current,origin)&&!AutoForm.AllowedNavigation(new Uri("file:///C:/test"),current,origin)&&!AutoForm.AllowedNavigation(new Uri("javascript:void(0)"),new Uri("about:blank"),origin),"block unrelated and untrusted navigation");
+            var root=new AutoScreen{Signature="root"};var blank=new AutoScreen{Signature=""};var page=new AutoScreen{Signature="target"};
+            page.Titles.Add("KS-MH-01");
+            Check(!AutoNavigator.Transition(root,blank,"KLIMA SANTRALLERI")&&!AutoNavigator.Transition(root,root,"KLIMA SANTRALLERI")&&AutoNavigator.Transition(root,page,"KS-MH-01")&&!AutoNavigator.Transition(root,page,"KS-MH-02"),"blank/stale/wrong heading rejected");
             var a=new AutoSettings{ByClock=true,Times=new List<string>{"08:30","17:45"}};
             Check(AutoClock.Next(new DateTime(2026,12,30,8,0,0),a)==new DateTime(2026,12,30,8,30,0),"today plan");
             Check(AutoClock.Next(new DateTime(2026,12,30,17,45,0),a)==new DateTime(2026,12,31,8,30,0),"next day plan");
@@ -69,7 +76,7 @@ internal static class AutoTests {
                 var scr=AutoVision.Analyze(b,words,CancellationToken.None,false,false);
                 Check(AutoVision.BlueHome(scr)&&AutoVision.MenuReady(scr)&&AutoVision.TopGroups(scr)==4&&!scr.Links.Any(x=>x.Key==AutoVision.Home),"blue landing menu without Ana Sayfa");
             }
-            if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Blue home menu with no Ana Sayfa, selection/splitter window tested; Auto navigation whitelist, explicit fault/tank/heat values, schedule rollover, interval: passed. Synthetic, no live connection.");
+            if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Origin guard and blank/stale transition checks; blue home menu with no Ana Sayfa, selection/splitter window tested; Auto navigation whitelist, explicit fault/tank/heat values, schedule rollover, interval: passed. Synthetic, no live connection.");
             return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}
     }

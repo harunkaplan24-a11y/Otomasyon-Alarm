@@ -62,7 +62,24 @@ internal sealed class AutoForm:Form {
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1000};
     readonly string settingsPath=Path.Combine(Store.Dir,"otomatik_kesif.json"),memoryPath=Path.Combine(Store.Dir,"otomatik_hafiza.json"),reportPath=Path.Combine(Store.Dir,"otomatik_son_rapor.xlsx");
     AutoSettings data;Memory memory;CancellationTokenSource cancel;BackgroundWorker worker;bool armed,closing,storageError,discovering;DateTime next;
-    string authorizedOrigin="";TourReport last;List<string> issues=new List<string>();
+    string authorizedOrigin="";volatile string stopReason="";TourReport last;List<string> issues=new List<string>();
+    readonly string tracePath=Path.Combine(Store.Dir,"otomatik_tani.txt");
+    readonly object traceLock=new object();readonly List<string> traceLines=new List<string>();
+    void Trace(string message){
+        lock(traceLock){
+            string line=DateTime.Now.ToString("HH:mm:ss.fff")+" | "+message;
+            traceLines.Add(line);if(traceLines.Count>400)traceLines.RemoveAt(0);
+            try{Directory.CreateDirectory(Store.Dir);if(File.Exists(tracePath)&&new FileInfo(tracePath).Length>512000)File.WriteAllLines(tracePath,traceLines.ToArray());else File.AppendAllText(tracePath,line+Environment.NewLine);}catch{}
+        }
+    }
+    void ResetTrace(string operation){lock(traceLock){traceLines.Clear();try{Directory.CreateDirectory(Store.Dir);File.WriteAllText(tracePath,"");}catch{}}Trace("0.8.2 | "+operation+" başladı. Görüntüleme oturumu doğrulandı; parola ve URL kayda alınmaz.");}
+    void ScriptError(object sender,HtmlElementErrorEventArgs e){
+        if(worker==null&&!armed)return;
+        bool focus=(e.Description??"").IndexOf("focus",StringComparison.OrdinalIgnoreCase)>=0;
+        Trace("IE komut dizisi hatası: "+(focus?"focus / odak":"diğer komut dizisi hatası")+" | satır "+e.LineNumber);
+        e.Handled=true;
+    }
+    void SuppressScriptDialog(bool enabled){try{browser.ScriptErrorsSuppressed=enabled;}catch(Exception){Trace("IE komut dizisi iletişim kutusu ayarı uygulanamadı.");}}
     static BridgeBrowser CreateBrowser(){
         try{using(var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_BROWSER_EMULATION")){string exe=Path.GetFileName(Application.ExecutablePath);if(k.GetValue(exe)==null)k.SetValue(exe,11001,RegistryValueKind.DWord);}}catch{}
         return new BridgeBrowser{Dock=DockStyle.Fill,ScriptErrorsSuppressed=false};
@@ -74,13 +91,22 @@ internal sealed class AutoForm:Form {
         nav=Ui.Buttons(Ui.Label("TMS adresi"),address,Ui.Button("Bağlan",delegate{Connect();}),viewer,Ui.Label("Sayfa bekleme (sn)"),wait);
         discover=Ui.Button("1. Ekipmanları keşfet",delegate{Discover();});select=Ui.Button("2. Ekipman / saat listesi",delegate{Choose();});
         start=Ui.Button("3. Şimdi tara",delegate{StartScan();});arm=Ui.Button("Planı etkinleştir",delegate{Arm();});stop=Ui.Button("Durdur",delegate{Stop();});
-        export=Ui.Button("Son rapor / XLSX",delegate{Report();});issuesButton=Ui.Button("Keşif hataları",delegate{ShowIssues();});
+        export=Ui.Button("Son rapor / XLSX",delegate{Report();});issuesButton=Ui.Button("Keşif hataları / Tanılama",delegate{ShowIssues();});
         bar=Ui.Buttons(discover,select,start,arm,stop,export,issuesButton);
         Controls.Add(browser);Controls.Add(summary);Controls.Add(status);Controls.Add(bar);Controls.Add(nav);
         address.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Connect();}};
-        browser.DocumentCompleted+=delegate{if(worker==null&&!armed)status.Text="TMS girişi tamamlanınca görüntüleme oturumunu doğrulayıp Ekipmanları keşfet'e basın." ;};
-        browser.Navigating+=delegate(object s,WebBrowserNavigatingEventArgs e){if((worker!=null||armed)&&Origin(e.Url)!=authorizedOrigin){e.Cancel=true;Stop();status.Text="Oturum farklı adrese yöneldi. Tarama durdu.";}};
-        browser.NewWindow+=delegate(object s,CancelEventArgs e){e.Cancel=true;if(worker!=null||armed)Stop();};
+        browser.DocumentCompleted+=delegate{
+            try{var d=browser.Document;if(d!=null&&d.Window!=null){d.Window.Error-=ScriptError;d.Window.Error+=ScriptError;}}catch{}
+            if(worker!=null||armed)Trace("IE belge yüklemesi tamamlandı.");
+            else status.Text="TMS girişi tamamlanınca görüntüleme oturumunu doğrulayıp Ekipmanları keşfet'e basın.";
+        };
+        browser.Navigating+=delegate(object s,WebBrowserNavigatingEventArgs e){
+            if(worker==null&&!armed)return;
+            Uri current=null;try{current=browser.Url;}catch{}
+            if(!AllowedNavigation(e.Url,current,authorizedOrigin)){e.Cancel=true;Stop("Oturum izinli TMS adresinden ayrılmaya çalıştı. Tarama durdu.");}
+            else Trace("IE gezinme isteği: "+(e.Url==null?"bilinmiyor":e.Url.Scheme)+" (izinli oturum).");
+        };
+        browser.NewWindow+=delegate(object s,CancelEventArgs e){e.Cancel=true;if(worker!=null||armed)Stop("TMS ayrı bir tarayıcı penceresi açmayı istedi. Bu işlem doğrulanamadı; tarama durdu.");};
         timer.Tick+=delegate{if(armed&&worker==null&&DateTime.Now>=next)StartScan();};timer.Start();
         FormClosing+=delegate(object s,FormClosingEventArgs e){
             closing=true;armed=false;timer.Stop();if(worker!=null){e.Cancel=true;cancel.Cancel();status.Text="Tarama sonlandırılıyor; hafıza korunuyor…";return;}
@@ -90,6 +116,14 @@ internal sealed class AutoForm:Form {
         Render();
     }
     static string Origin(Uri u){return u!=null&&(u.Scheme=="http"||u.Scheme=="https")?u.GetLeftPart(UriPartial.Authority):"";}
+    internal static bool AllowedNavigation(Uri target,Uri current,string approved){
+        if(target==null||String.IsNullOrEmpty(approved))return false;
+        if(String.Equals(Origin(target),approved,StringComparison.OrdinalIgnoreCase)&&String.IsNullOrEmpty(target.UserInfo))return true;
+        // IE may navigate an internal applet script or a blank frame as part of
+        // an already authorized document. A later HTTP(S) navigation still has to pass the origin guard.
+        return String.Equals(Origin(current),approved,StringComparison.OrdinalIgnoreCase)&&
+            (target.Scheme=="javascript"||String.Equals(target.AbsoluteUri,"about:blank",StringComparison.OrdinalIgnoreCase));
+    }
     string CurrentOrigin(){return Origin(browser.Url);}
     void Connect(){
         if(worker!=null||armed)return;Uri u;if(!Uri.TryCreate(address.Text.Trim(),UriKind.Absolute,out u))Uri.TryCreate("http://"+address.Text.Trim(),UriKind.Absolute,out u);
@@ -102,7 +136,7 @@ internal sealed class AutoForm:Form {
     }
     void Render(){
         bool busy=worker!=null||armed;nav.Enabled=!busy;discover.Enabled=!busy&&!storageError;select.Enabled=!busy&&!storageError;start.Enabled=!busy&&!storageError&&data.Entries.Any(x=>x.Selected);arm.Enabled=start.Enabled;
-        stop.Enabled=busy;export.Enabled=worker==null&&!armed&&File.Exists(reportPath);issuesButton.Enabled=worker==null&&!armed&&(issues.Count>0||!String.IsNullOrEmpty(data.DiscoveryNote));
+        stop.Enabled=busy;export.Enabled=worker==null&&!armed&&File.Exists(reportPath);issuesButton.Enabled=worker==null&&!armed;
         summary.Text="Keşfedilen: "+data.Entries.Count+"  |  Seçilen: "+data.Entries.Count(x=>x.Selected)+"  |  ✓ Okunan: "+data.Entries.Count(x=>x.Status.StartsWith("✓"))+"  |  "+(armed?"Sonraki tarama: "+next.ToString("dd.MM HH:mm"):"Plan pasif");
     }
     void ValidateConnection(){
@@ -110,7 +144,9 @@ internal sealed class AutoForm:Form {
         authorizedOrigin=CurrentOrigin();if(authorizedOrigin==""||!Ocr.Installed())throw new IOException("TMS bağlantısı veya OCR eksik.");
     }
     AutoNavigator BeginWorker(){
-        cancel=new CancellationTokenSource();var session=new BridgeSession(Handle,browser.Handle,cancel.Token);return new AutoNavigator(session,cancel.Token,(int)wait.Value);
+        stopReason="";ResetTrace(discovering?"Keşif":"Tarama");
+        cancel=new CancellationTokenSource();SuppressScriptDialog(true);
+        var session=new BridgeSession(Handle,browser.Handle,cancel.Token);return new AutoNavigator(session,cancel.Token,(int)wait.Value,Trace);
     }
     void CreateWorker(){
         worker=new BackgroundWorker{WorkerReportsProgress=true};
@@ -124,20 +160,23 @@ internal sealed class AutoForm:Form {
             }
         };
         worker.RunWorkerCompleted+=delegate(object s,RunWorkerCompletedEventArgs e){
-            bool wasDiscovery=discovering;worker.Dispose();worker=null;cancel.Dispose();cancel=null;
-            if(e.Error!=null){issues.Add(e.Error.Message);status.Text=e.Error.Message;armed=false;}
+            bool wasDiscovery=discovering;worker.Dispose();worker=null;cancel.Dispose();cancel=null;SuppressScriptDialog(false);
+            if(e.Error!=null){issues.Add(e.Error.Message);Trace("İşlem hatası: "+e.Error.Message);status.Text=e.Error.Message;armed=false;}
             else if(wasDiscovery){
-                status.Text="Keşif sona erdi • "+data.Entries.Count+" kayıt; "+issues.Count+" geçiş hatası. Listeyi kontrol edin.";
+                int verified=data.Entries.Count(x=>x.Status=="Keşfedildi");
+                status.Text="Keşif sona erdi • "+verified+" doğrulanmış kayıt; "+issues.Count+" hata. "+(issues.Count>0?issues[0]:"Ekipman listesini kontrol edin.");
+                Trace("Keşif bitti: "+verified+" doğrulanmış kayıt, "+issues.Count+" hata.");
             }else if(e.Result is TourReport){
                 last=(TourReport)e.Result;
                 try{Directory.CreateDirectory(Store.Dir);last.Save(reportPath);string dir=Path.Combine(Store.Dir,"otomatik_raporlar");Directory.CreateDirectory(dir);last.Save(Path.Combine(dir,DateTime.Now.ToString("yyyyMMdd-HHmmss")+".xlsx"));Store.Write(memoryPath,memory);}
                 catch(Exception ex){last.Failure="Rapor/hafıza kayıt hatası: "+ex.Message;storageError=true;armed=false;}
-                status.Text=last.Summary()+" "+last.Failure;
+                status.Text=last.Summary()+" "+last.Failure;Trace("Tarama sonucu: "+status.Text);
                 if(!closing&&(last.NewAlarms>0||last.Count(TourReport.Error)>0)){
                     string signal=last.Signal==""?"health":last.Signal;
                     Audio.Play(signal,signal=="heater"&&!String.IsNullOrWhiteSpace(cfg.HeaterSound)?cfg.HeaterSound:signal=="tank"?cfg.TankSound:signal=="health"?cfg.HealthSound:cfg.FaultSound);
                 }
             }
+            if(!String.IsNullOrEmpty(stopReason)){Trace("Durdurma nedeni: "+stopReason);if(!issues.Contains(stopReason))issues.Insert(0,stopReason);status.Text=stopReason;}
             if(wasDiscovery)data.DiscoveryNote=issues.Count==0?"Görünen, tanınan bağlantılar keşfedildi. Kapalı/gizli sayfaların tamamı garanti değildir.":String.Join("\r\n",issues.Take(250));
             SaveSettings();
             if(closing){Close();return;}
@@ -159,12 +198,12 @@ internal sealed class AutoForm:Form {
             status.Text="Ana menü okunuyor… Keşif otomatik başlayacak.";discovering=true;issues=new List<string>();var navigator=BeginWorker();CreateWorker();var w=worker;var token=cancel.Token;
             w.DoWork+=delegate(object s,DoWorkEventArgs e){
                 try{navigator.Discover(entry=>{if(old.ContainsKey(entry.Id))entry.Selected=old[entry.Id];w.ReportProgress(0,new AutoProgress{Entry=entry,Status="Keşfedildi"});},msg=>w.ReportProgress(0,new AutoProgress{Message=msg}),issues);}
-                catch(OperationCanceledException){issues.Add("Keşif durduruldu; liste eksik.");}
+                catch(OperationCanceledException){issues.Add(String.IsNullOrEmpty(stopReason)?"Keşif durduruldu; liste eksik.":stopReason);Trace("Keşif tamamlanmadan sonlandı.");}
             };
             // Existing entry update should restore saved selection on rediscovery.
             w.ProgressChanged+=delegate(object s,ProgressChangedEventArgs e){var p=e.UserState as AutoProgress;if(p!=null&&p.Entry!=null){var item=data.Entries.FirstOrDefault(x=>x.Id==p.Entry.Id);if(item!=null){item.Selected=p.Entry.Selected;SaveSettings();Render();}}};
             w.RunWorkerAsync();Render();
-        }catch(Exception ex){MessageBox.Show(this,ex.Message,"Keşif");}
+        }catch(Exception ex){Trace("Keşif başlatma hatası: "+ex.Message);if(worker==null)SuppressScriptDialog(false);MessageBox.Show(this,ex.Message,"Keşif");}
     }
     void Choose(){
         if(worker!=null||armed)return;using(var d=new AutoChoiceForm(data)){if(d.ShowDialog(this)==DialogResult.OK){data=d.Result;SaveSettings();Render();}}
@@ -183,10 +222,22 @@ internal sealed class AutoForm:Form {
             var navigator=BeginWorker();CreateWorker();var w=worker;
             w.DoWork+=delegate(object s,DoWorkEventArgs e){e.Result=navigator.Run(entries,memory,(entry,mark)=>w.ReportProgress(0,new AutoProgress{Entry=entry,Status=mark}),msg=>w.ReportProgress(0,new AutoProgress{Message=msg}),()=>Store.Write(memoryPath,memory),authorizedOrigin);};
             w.RunWorkerAsync();Render();
-        }catch(Exception ex){armed=false;Render();MessageBox.Show(this,ex.Message,"Tarama");}
+        }catch(Exception ex){armed=false;Trace("Tarama başlatma hatası: "+ex.Message);if(worker==null)SuppressScriptDialog(false);Render();MessageBox.Show(this,ex.Message,"Tarama");}
     }
-    void Stop(){armed=false;if(cancel!=null)cancel.Cancel();status.Text=worker==null?"Plan durduruldu.":"Mevcut işlem sonlandırılıyor…";Render();}
-    void ShowIssues(){MessageBox.Show(this,issues.Count>0?String.Join("\r\n",issues.Take(35)):data.DiscoveryNote,"Keşif sonucu");}
+    void Stop(string reason=null){armed=false;stopReason=reason??"Kullanıcı işlemi durdurdu.";Trace(stopReason);if(cancel!=null)cancel.Cancel();status.Text=reason??(worker==null?"Plan durduruldu.":"Mevcut işlem sonlandırılıyor…");Render();}
+    void ShowIssues(){
+        string detail;lock(traceLock){
+            detail=String.Join(Environment.NewLine,traceLines.ToArray());
+            if(traceLines.Count==0&&File.Exists(tracePath))try{detail=File.ReadAllText(tracePath);}catch{}
+        }
+        string notes=issues.Count>0?String.Join(Environment.NewLine,issues.Take(250)):data.DiscoveryNote;
+        if(String.IsNullOrWhiteSpace(detail))detail="Henüz bir işlem tanı kaydı yok. Önce keşfi başlatın.";
+        using(var d=new Form{Text="Keşif / tarama tanı kaydı",Size=new Size(1050,650),MinimumSize=new Size(600,400),StartPosition=FormStartPosition.CenterParent,Font=Font}){
+            var output=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10),Text=(notes??"")+Environment.NewLine+Environment.NewLine+detail};
+            var controls=Ui.Buttons(Ui.Button("Kopyala",delegate{try{Clipboard.SetText(output.Text);}catch(Exception ex){MessageBox.Show(d,ex.Message);}}),Ui.Button("Kapat",delegate{d.Close();}));controls.Dock=DockStyle.Bottom;
+            d.Controls.Add(output);d.Controls.Add(controls);d.ShowDialog(this);
+        }
+    }
     void Report(){
         if(!File.Exists(reportPath))return;
         using(var d=new Form{Text="Son tarama • sorunlu ekipmanlar",Size=new Size(1100,650),StartPosition=FormStartPosition.CenterParent,Font=Font}){

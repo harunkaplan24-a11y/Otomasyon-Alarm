@@ -318,8 +318,19 @@ internal static class AutoVision {
     }
 }
 internal sealed class AutoNavigator {
-    readonly BridgeSession session;readonly CancellationToken token;readonly int delay;List<string> currentPath;
-    public AutoNavigator(BridgeSession session,CancellationToken token,int delay){this.session=session;this.token=token;this.delay=delay;}
+    readonly BridgeSession session;readonly CancellationToken token;readonly int delay;readonly Action<string> trace;List<string> currentPath;
+    public AutoNavigator(BridgeSession session,CancellationToken token,int delay,Action<string> trace=null){this.session=session;this.token=token;this.delay=delay;this.trace=trace??delegate{};}
+    static string Describe(AutoScreen s){return "Üst menü: "+s.TopDiagnostic+" | Alt menü: "+s.Links.Count(x=>!x.Top)+" | Başlık: "+String.Join(", ",s.Titles.Take(12))+" | Görüntü: "+s.Size.Width+"x"+s.Size.Height;}
+    // An empty/partially painted page is not evidence of navigation. For non-code
+    // links, require a recognizable destination and matching structural identity twice.
+    internal static bool Transition(AutoScreen old,AutoScreen next,string key){
+        if(AutoVision.Code(key))return next.Titles.Contains(key);
+        if(key==AutoVision.Home)return AutoVision.MenuReady(next)&&!String.IsNullOrEmpty(next.Signature);
+        if(AutoVision.BlueHome(old)&&AutoVision.BlueHome(next)&&key!=AutoVision.Home&&
+            !next.Links.Any(x=>!x.Top&&!old.Links.Any(z=>z.Key==x.Key))&&!next.Titles.Except(old.Titles).Any())return false;
+        return !String.IsNullOrEmpty(next.Signature)&&next.Signature!=old.Signature&&
+            (AutoVision.MenuReady(next)||next.Links.Any(x=>!x.Top)||next.Titles.Count>0);
+    }
     AutoScreen Screen(bool fields=false){token.ThrowIfCancellationRequested();using(var b=session.Frame()){var w=AutoVision.Read(b,token);return AutoVision.Analyze(b,w,token,fields);}}
     AutoLink Find(AutoScreen s,string key){
         var matches=s.Links.Where(x=>x.Key==key).ToList();
@@ -329,14 +340,25 @@ internal sealed class AutoNavigator {
     AutoScreen Follow(AutoScreen old,string key){
         if(!AutoVision.SafeKey(key))throw new IOException("Geçersiz gezinme etiketi.");
         if(AutoVision.Code(key)&&old.Titles.Contains(key))return old;
-        var l=Find(old,key);session.ClickVerified(l.Box,l.Digest,old.Size);session.Wait(delay*1000);
-        var next=Screen();
-        if(AutoVision.Code(key)){if(!next.Titles.Contains(key))throw new IOException(key+" hedef başlığı doğrulanamadı.");}
-        else if(key!=AutoVision.Home&&(next.Signature==old.Signature||String.IsNullOrEmpty(next.Signature)))throw new IOException(key+" sayfa geçişi doğrulanamadı.");
-        return next;
+        var l=Find(old,key);trace("Hedef: "+key+" | "+Describe(old)+" | Bağlantı: "+l.Box.X+","+l.Box.Y+" / "+l.Box.W+"x"+l.Box.H);
+        session.ClickVerified(l.Box,l.Digest,old.Size);trace("Doğrulanmış Java tuvaline hareket + tıklama gönderildi: "+key);session.Wait(delay*1000);
+        AutoScreen previous=null;string lastError="";
+        // Do not click twice. AWT can render the next schematic asynchronously.
+        // Retry only reading, not activating a different target or a control.
+        for(int read=1;read<=4;read++){
+            token.ThrowIfCancellationRequested();
+            try{
+                var next=Screen();bool valid=Transition(old,next,key);
+                trace("Geçiş okuma "+read+"/4: "+key+" | "+Describe(next)+" | Kimlik değişti: "+(next.Signature!=old.Signature)+" | Hedef adayı: "+valid);
+                if(valid&&previous!=null&&previous.Signature==next.Signature)return next;
+                previous=valid?next:null;
+            }catch(OperationCanceledException){throw;}catch(Exception e){lastError=e.Message;trace("Geçiş görüntüsü alınamadı: "+e.Message);previous=null;}
+            if(read<4)session.Wait(1800);
+        }
+        throw new IOException(key+" sayfa geçişi iki okumada doğrulanamadı. "+lastError);
     }
     AutoScreen Root(){
-        var s=Screen();
+        var s=Screen();trace("Üst menü denetimi: "+Describe(s));
         // Real TMS landing page has a light-blue category bar and NO home link.
         if(AutoVision.BlueHome(s))return s;
         int homes=s.Links.Count(x=>x.Key==AutoVision.Home);
@@ -358,20 +380,28 @@ internal sealed class AutoNavigator {
     }
     static string EntryKey(List<string> route){return String.Join(" / ",route);}
     public List<AutoEntry> Discover(Action<AutoEntry> found,Action<string> progress,List<string> issues){
-        progress("Ana menü okunuyor…");var result=new List<AutoEntry>();var root=Root();progress("Tanınan üst menüler: "+root.TopDiagnostic);var pending=new Queue<List<string>>();
+        progress("Ana menü okunuyor…");var result=new List<AutoEntry>();var root=Root();trace("Başlangıç menüsü: "+Describe(root));progress("Tanınan üst menüler: "+root.TopDiagnostic);var pending=new Queue<List<string>>();
         foreach(var l in root.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)).Select(x=>x.Key).Distinct())pending.Enqueue(new List<string>{l});
         var seen=new HashSet<string>();int tried=0;
         while(pending.Count>0&&tried<250){
             token.ThrowIfCancellationRequested();var path=pending.Dequeue();string visit=path[0]+"|"+path.Last();if(!seen.Add(visit))continue;tried++;
             string id=EntryKey(path);progress("Keşif "+tried+" • "+id);
             try{
-                var page=Open(path);
+                var page=Open(path);trace("Sayfa geçişi doğrulandı: "+id+" | "+Describe(page));
                 var e=new AutoEntry{Id=id,Name=path.Last(),Group=path[0],Route=path,Status="Keşfedildi"};result.Add(e);found(e);
                 if(path.Count<4){
                     foreach(var key in page.Links.Where(x=>!x.Top&&!path.Contains(x.Key)).Select(x=>x.Key).Distinct()){var child=new List<string>(path);child.Add(key);pending.Enqueue(child);}
                     foreach(var key in page.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)&&!path.Contains(x.Key)&&!root.Links.Any(z=>z.Key==x.Key)).Select(x=>x.Key).Distinct()){var child=new List<string>(path);child.Add(key);pending.Enqueue(child);}
                 }else if(page.Links.Any(x=>!x.Top&&!path.Contains(x.Key)))issues.Add(id+": daha derin bağlantılar keşif sınırında.");
-            }catch(OperationCanceledException){throw;}catch(Exception e){issues.Add(id+": "+e.Message);}
+            }catch(OperationCanceledException){throw;}catch(Exception e){
+                issues.Add(id+": "+e.Message);trace("Geçiş hatası: "+id+" | "+e.Message);
+                // If the browser lost its navigation menu, do not repeat the same
+                // failure against all remaining categories or click unverified pixels.
+                try{Root();}catch(OperationCanceledException){throw;}catch(Exception lost){
+                    string why="Keşif durdu: üst menü geri doğrulanamadı. "+lost.Message;
+                    issues.Add(why);trace(why);return result;
+                }
+            }
         }
         if(pending.Count>0)issues.Add("250 sayfa güvenlik sınırına ulaşıldı; keşif eksik.");
         return result;

@@ -1,3 +1,10 @@
+# Otomasyon Alarm 0.8.2 — Java geçişi ve tanılama düzeltmesi (pilot)
+
+- Ana menü tanındıktan sonra Java tuvaline doğrulanmış hedefli hareket, basma ve bırakma iletileri gönderilir. Fiziksel fare hareket ettirilmez, başka pencereye odak verilmez. Aynı düğmeye yeniden tıklamadan gecikmeli sayfa çizimi dört okumaya kadar beklenir. Geçişi onaylamak için iki geçerli, uyumlu yapısal okuma gerekir. Boş ya da değişmemiş sayfa başarı sayılmaz.
+- Otomatik işlem sırasında IE komut dizisi iletişim kutusunun taramayı kilitlemesi engellenir. Bu, site içindeki focus hatasının giderildiği veya Java'nın sayfayı değiştirdiği anlamına gelmez. Giriş aşamasında hata iletişim kutuları görünür kalır. Farklı web adresine veya yeni pencereye yönlendirmeler engellenir; aynı yetkili belgedeki dahili javascript/about:blank geçişleri kabul edilir. Güvenlik ayarları değiştirilmez.
+- **Keşif hataları / Tanılama** her durdurulmuş işlemden sonra açılır; Kopyala düğmesiyle son menü, tıklama, okuma ve durdurma nedenleri incelenebilir. Yerel `otomatik_tani.txt` dosyası son işlemi saklar; ekran görüntüsü, giriş şifresi veya tam URL kaydedilmez. Paylaşmadan önce ekipman kodlarını ve metni kontrol edin. Üst menü kaybolursa aynı hatayı diğer bütün kategoriler için tekrarlamak yerine keşif eksik olarak durur.
+- Alarm kuralları, ekipman hafızası, XLSX ve zaman planı korunur. Hastane sisteminde yalnız görüntüleme hesabıyla test edin; gerçek Java geçişi ve arka plan güncelliği henüz saha testinde doğrulanmış değildir.
+
 # Otomasyon Alarm 0.8.1 — Otomatik keşif (pilot)
 
 TMS giriş sonrası ana sayfadaki açık mavi üst menü düğmelerini de tanır. Ana Sayfa düğmesi bulunması şart değildir: aynı sırada üç veya daha çok tanınan kategori varsa keşfe o menüden başlanır. Ekipman ve saat listesi panelinin başlangıç ölçüleri düzeltildi. Menü tanınamazsa tanınan üst bağlantılar yazılır.
