@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm • Ekran Takip")]
-[assembly:System.Reflection.AssemblyVersion("0.7.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.8.0.0")]
 namespace AlarmMonitor {
 internal sealed class SettingsForm:Form {
     readonly NumericUpDown interval=new NumericUpDown{Minimum=10,Maximum=300},stale=new NumericUpDown{Minimum=0,Maximum=120};
@@ -65,7 +65,7 @@ internal sealed class MainForm:Form {
     BackgroundWorker scanning;bool running,exit,storageOK=true,storageFault;int generation;DateTime next,scanStarted;bool scanStalled;
     readonly Queue<string> pendingSounds=new Queue<string>();
     public MainForm(bool auto){
-        Text="Otomasyon Alarm • Doğrudan Şema Takip 0.7.2";Size=new Size(1200,700);MinimumSize=new Size(780,480);Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
+        Text="Otomasyon Alarm • Doğrudan Şema Takip 0.8.0";Size=new Size(1200,700);MinimumSize=new Size(780,480);Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
         try{config=Store.Load<Config>(Store.ConfigFile);memory=Store.Load<Memory>(Store.MemoryFile);if(config.Pages==null||memory.Alarms==null)throw new IOException("Ayar veya hafıza biçimi geçersiz.");}
         catch(Exception ex){config=new Config();memory=new Memory();storageOK=false;MessageBox.Show("Ayar/hafıza açılamadı. Kayıtlar ezilmeyecek.\r\n"+ex.Message,"Otomasyon Alarm",MessageBoxButtons.OK,MessageBoxIcon.Error);}
         title.Text="TMS • Doğrudan ekipman şeması izleme";
@@ -80,11 +80,11 @@ internal sealed class MainForm:Form {
             try{using(var d=new TourForm(Store.Copy(config)))d.ShowDialog(this);}catch(Exception ex){MessageBox.Show(this,ex.Message,"Tur açılamadı");}
         });
         tour.BackColor=Color.FromArgb(203,233,248);tour.UseVisualStyleBackColor=false;
-        bridge=Ui.Button("Explorer Köprüsü",delegate{
-            try{using(var d=new BridgeForm(Store.Copy(config)))d.ShowDialog(this);}catch(Exception ex){MessageBox.Show(this,ex.Message,"Explorer Köprüsü");}
+        bridge=Ui.Button("Otomatik keşif • Explorer",delegate{
+            try{using(var d=new AutoForm(Store.Copy(config)))d.ShowDialog(this);Close();}catch(Exception ex){MessageBox.Show(this,ex.Message,"Otomatik Explorer");}
         });
         bridge.BackColor=Color.FromArgb(203,233,248);bridge.UseVisualStyleBackColor=false;
-        var toolbar=Ui.Buttons(bridge,tour,start,stop,Ui.Button("Seçili alarmı onayla",delegate{Acknowledge(false);}),Ui.Button("Tümünü onayla",delegate{Acknowledge(true);}),settings,Ui.Button("Geçmiş",delegate{OpenHistory();}),Ui.Button("Gizle",delegate{HideToTray();}));
+        var toolbar=Ui.Buttons(bridge,Ui.Button("Elle şablon",delegate{if(running||scanning!=null)return;try{using(var d=new BridgeForm(Store.Copy(config)))d.ShowDialog(this);Close();}catch(Exception ex){MessageBox.Show(this,ex.Message,"Explorer Köprüsü");}}),tour,start,stop,Ui.Button("Seçili alarmı onayla",delegate{Acknowledge(false);}),Ui.Button("Tümünü onayla",delegate{Acknowledge(true);}),settings,Ui.Button("Geçmiş",delegate{OpenHistory();}),Ui.Button("Gizle",delegate{HideToTray();}));
         var profileBar=Ui.Buttons(Ui.Label("Sayfalar"),pageChoice,add,edit,copy,remove); 
         list.Columns.Add("Sayfa",180);list.Columns.Add("Ekipman / izleme",230);list.Columns.Add("Son değer",145);list.Columns.Add("Anlık okuma",155);list.Columns.Add("Alarm hafızası",185);list.Columns.Add("Son geçerli okuma",160);
         var foot=new Label{Dock=DockStyle.Bottom,AutoSize=true,Text="Yardımcı izleme: Ana otomasyon ve personel kontrolleri devam etmeli. Okunamayan sayfa/alan normal değildir.",ForeColor=Color.DarkSlateGray,Padding=new Padding(8)};
@@ -103,7 +103,7 @@ internal sealed class MainForm:Form {
         };tick.Start();
         sound.Tick+=delegate{SoundTick();};sound.Start();
         // Normal minimize retains the taskbar. Explicit Hide is also recoverable from tray.
-        FormClosing+=delegate(object sender,FormClosingEventArgs e){if(!exit&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;HideToTray();}else{running=false;generation++;Audio.Stop();tray.Visible=false;tray.Dispose();}};
+        FormClosing+=delegate(object sender,FormClosingEventArgs e){running=false;generation++;tick.Stop();sound.Stop();Audio.Stop();tray.Visible=false;tray.Dispose();};
         Shown+=delegate{if(auto){StartMonitoring();if(running)HideToTray();}};
         ReloadProfiles();Render();
     }
@@ -273,6 +273,7 @@ internal static class Program {
         if(args.Length==4&&(args[0]=="--capture"||args[0]=="--bridge-capture")){
             try{return Native.CaptureChild(new IntPtr(Int64.Parse(args[1],System.Globalization.CultureInfo.InvariantCulture)),args[3],args[2]=="1",args[0]=="--bridge-capture");}catch{return 9;}
         }
+        if(args.Length==1&&args[0]=="--auto-test")return AutoTests.Run();
         if(args.Length==1&&args[0]=="--bridge-test")return BridgeTests.Run();
         if(args.Length==1&&args[0]=="--bridge-ocr-test")return BridgeTests.OcrRun();
         if(args.Length==1&&args[0]=="--tour-test")return TourTests.Run();

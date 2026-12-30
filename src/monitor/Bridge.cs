@@ -200,6 +200,17 @@ internal sealed class BridgeSession {
         local=absolute;if(!ScreenToClient(h,ref local)||local.X<0||local.Y<0||local.X>32767||local.Y>32767)throw new IOException("Java tıklama noktası doğrulanamadı.");
         return h;
     }
+    public void ClickVerified(Box box,string fingerprint,Size size){
+        Guard();var b=Bounds(browser);if(b.Size!=size)throw new IOException("Tarayıcı ölçüsü değişti.");
+        using(var img=Frame()){
+            if(img.Size!=size||BridgeLogic.Digest(img,box)!=fingerprint)throw new IOException("Gezinme bağlantısı değişti.");
+        }
+        var point=new Point(b.X+box.X+box.W/2,b.Y+box.Y+box.H/2);
+        Point local,confirm;var child=Canvas(point,out local);Guard();
+        if(Bounds(browser)!=b||Canvas(point,out confirm)!=child||confirm!=local)throw new IOException("Java bağlantısı hareket etti.");
+        var xy=new IntPtr(local.X|(local.Y<<16));Guard();
+        if(!PostMessage(child,0x201,new IntPtr(1),xy)||!PostMessage(child,0x202,IntPtr.Zero,xy))throw new IOException("Java bağlantısına tıklanamadı.");
+    }
     public void Navigate(BridgeProfile profile,BridgeTarget target){
         BridgeMenuItem chosen;string current;string titleImage;
         using(var img=Frame()){

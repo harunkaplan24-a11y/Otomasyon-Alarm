@@ -20,10 +20,17 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x86 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.Xml.dll /reference:Microsoft.CSharp.dll /out:dist\OtomasyonAlarm.exe src\monitor\Core.cs src\monitor\Editor.cs src\monitor\Main.cs src\monitor\Tour.cs src\monitor\TourForm.cs src\monitor\TourReport.cs src\monitor\TourTests.cs src\monitor\Bridge.cs src\monitor\BridgeForm.cs src\monitor\BridgeTests.cs
+          & $csc /nologo /target:winexe /platform:x86 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.Xml.dll /reference:Microsoft.CSharp.dll /out:dist\OtomasyonAlarm.exe src\monitor\Core.cs src\monitor\Editor.cs src\monitor\Main.cs src\monitor\Tour.cs src\monitor\TourForm.cs src\monitor\TourReport.cs src\monitor\TourTests.cs src\monitor\Bridge.cs src\monitor\BridgeForm.cs src\monitor\BridgeTests.cs src\monitor\AutoDiscovery.cs src\monitor\AutoForm.cs src\monitor\AutoTests.cs
           if ($LASTEXITCODE -ne 0) { throw "C# compile failed: $LASTEXITCODE" }
           $p = Start-Process (Get-Item dist/OtomasyonAlarm.exe).FullName -ArgumentList '--self-test' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Alarm rules / memory test failed" }
+      - name: Verify automatic navigation and schedule rules
+        shell: pwsh
+        run: |
+          $env:OA_AUTO_LOG = "$pwd\auto-test.txt"
+          $p = Start-Process (Get-Item dist/OtomasyonAlarm.exe).FullName -ArgumentList '--auto-test' -PassThru -Wait
+          if (Test-Path auto-test.txt) { Get-Content auto-test.txt }
+          if ($p.ExitCode -ne 0) { throw "Auto discovery logic failed $($p.ExitCode)" }
       - name: Test route, interlocks, repeat memory and Excel workbook
         shell: pwsh
         run: |
@@ -90,6 +97,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v0.7.2-monitor-$env:GITHUB_RUN_NUMBER"
-          gh release create $tag OtomasyonAlarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Otomasyon Alarm 0.7.2 - Navigator kod okuma" --notes "Pilot: kenar cizgilerinden arindirilmis iki olcekli Navigator OCR, 19 satirli Navigator, birlesik KS ve EF basligi, satir OCR geri okuma, zoom, gorunur kaydet dugmesi ve Excel. Canli Java tiklamasi sahada dogrulanmadi. Salt goruntuleme yetkili oturum kullanin." --prerelease
+          $tag = "v0.8.0-monitor-$env:GITHUB_RUN_NUMBER"
+          gh release create $tag OtomasyonAlarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Otomasyon Alarm 0.8.0 - Otomatik keşif ve saat planı" --notes "Pilot: gorunen taniyan gezinme baglantilari, ekipman listesi, saat veya dakika plani, yerel hafiza ve XLSX. Canli Java gezinme ve tum sayfalari kapsama sahada dogrulanmadi. Salt goruntuleme yetkili oturum kullanin." --prerelease
           if ($LASTEXITCODE -ne 0) { throw "Release failed" }

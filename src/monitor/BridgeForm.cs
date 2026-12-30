@@ -138,7 +138,7 @@ internal sealed class BridgeForm:Form {
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1000};
     readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Information,Text="TMS Explorer Köprüsü"};
     readonly string file=Path.Combine(Store.Dir,"kopru_sablonlari.json"),memoryFile=Path.Combine(Store.Dir,"kopru_hafiza.json"),reportFile=Path.Combine(Store.Dir,"kopru_son_tur.xlsx");
-    List<BridgeProfile> data;CancellationTokenSource cancel;bool working,active;BridgeProfile current;BridgeSession session;Memory memory;
+    List<BridgeProfile> data;CancellationTokenSource cancel;bool working,active,closeRequested;BridgeProfile current;BridgeSession session;Memory memory;
     string authorizedOrigin="";DateTime next;TourReport last;
     static BridgeBrowser MakeBrowser(){
         // Only the hosting executable's document mode. Java/IE security is untouched.
@@ -166,7 +166,7 @@ internal sealed class BridgeForm:Form {
         browser.NewWindow+=delegate(object s,CancelEventArgs e){e.Cancel=true;if(active)cancel.Cancel();status.Text="Yeni pencere isteği engellendi. Gerekirse giriş ekranını kontrol edin.";};
         browser.DocumentCompleted+=delegate{if(!active)status.Text="Sayfa yüklendi. TMS girişini ve Java şemasının gerçekten açıldığını kontrol edin.";};
         timer.Tick+=delegate{if(active&&!working&&DateTime.Now>=next){timer.Stop();Launch();}};
-        FormClosing+=delegate(object s,FormClosingEventArgs e){if(working){Stop();e.Cancel=true;}else{Stop();timer.Dispose();tray.Dispose();}};
+        FormClosing+=delegate(object s,FormClosingEventArgs e){if(working){closeRequested=true;Stop();e.Cancel=true;}else{Stop();timer.Dispose();tray.Dispose();Audio.Stop();}};
         Shown+=delegate{status.Text="TMS bağlantısını girip Bağlan'a basın. IE motoru "+browser.Version+" (x86).";};
         tray.Visible=true;tray.DoubleClick+=delegate{if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Maximized;Activate();};
     }
@@ -220,11 +220,12 @@ internal sealed class BridgeForm:Form {
         task.ProgressChanged+=delegate(object s,ProgressChangedEventArgs e){if(!cancel.IsCancellationRequested)status.Text=(string)e.UserState;};
         task.RunWorkerCompleted+=delegate(object s,RunWorkerCompletedEventArgs e){
             working=false;task.Dispose();
-            if(e.Error!=null){Finish();status.Text=e.Error.Message;return;}
+            if(e.Error!=null){Finish();status.Text=e.Error.Message;if(closeRequested)Close();return;}
             last=(TourReport)e.Result;
             try{
                 Directory.CreateDirectory(Store.Dir);last.Save(reportFile);Store.Write(memoryFile,memory);
             }catch(Exception ex){last.Failure+=" Kayıt hatası: "+ex.Message;last.Issue("Dosya",last.Failure);}
+            if(closeRequested){Finish();Close();return;}
             string summary=last.Summary();status.Text=summary+"  "+last.Failure;
             bool issue=last.Count(TourReport.Error)>0||last.Failure!="";
             if(last.NewAlarms>0||issue){

@@ -1,3 +1,13 @@
+# Otomasyon Alarm 0.8.0 — Otomatik keşif (pilot)
+
+Ana ekranda **Otomatik keşif • Explorer** açın. TMS adresini yazın ve Java şemasına normal şekilde giriş yapın. Yalnız görüntüleme yetkili oturum kutusunu işaretleyin. Ana sayfa açıkken **Ekipmanları keşfet** seçeneğini çalıştırın. Program turuncu üst menü bağlantılarını, tanınan AHU/KAT bağlantılarını, Navigator düğmelerini ve tanınan ekipman liste kodlarını arar. Her tıklamada geçerli Java tuvali ve bağlantı görüntüsü tekrar doğrulanır. Tanınmayan / çelişkili bağlantılara tıklanmaz. 250 sayfa ve 4 seviyelik güvenlik sınırı vardır. Scroll ile gizli sayfalar ve tanınmayan düzenler garanti edilmez; keşif hatalarını inceleyin. Kutu çizmeden bulunan sayfaları grup filtresinden seçin.
+
+Ekipman / saat listesinde saatler eklenebilir veya dakika aralığı seçilebilir. **Şimdi tara** tek tur çalıştırır; **Planı etkinleştir** her gün seçilen Windows yerel saatlerinde veya tur bittiğinde belirlenen dakika sonra çalıştırır. Plan yalnız uygulama ve TMS oturumu açıkken geçerlidir. X taramayı iptal edip uygulamayı kapatır, önceki kayıtlar silinmez. Bu uygulama Trend 963 veya ortak Java işlemlerini zorla sonlandırmaz. Ana menüde eski elle şablon modu durmaktadır.
+
+İki okumada tanınan alanlar doğrulanırsa yeşil tik gösterilir; bu bütün ekipmanın sağlıklı olduğu anlamına gelmez. Tanınan arıza/alarm/donma durum değerleri, %92 üstü tank ve aynı satırda STOP/NORMAL + >25°C ısıtıcı kuralı desteklenir. Diğer VAV değerleri için onaylı sınırlar olmadan alarm üretilmez. Görüntüde olmayan veya OCR ile güvenilir okunamayan alanlar kapsanmaz. Gerçek Java gezinmesi, gizli pencere güncelliği ve canlı sistem kapsaması sahada doğrulanmalıdır.
+
+Son rapor / XLSX: sorunlu ekipmanlar ve okunamayan sayfalar ilk çalışma sayfasında, tüm okunan kontroller ikinci sayfada. Son rapor ve arşiv, keşif/plan/alarmlar %LOCALAPPDATA%/OtomasyonAlarm içinde saklanır. Kullanıcı adı ve şifre saklanmaz. Tarama çıkıştan sonra çalışmaz.
+
 # Otomasyon Alarm 0.7.2 — Klima Navigator kod okuma düzeltmesi
 
 Renkli menü düğmelerinin kenar çizgileri OCR tarafından karakter olarak okunursa, program kodun ortadaki bölümünü iki farklı ölçekte, kontrastı düzelterek ve sınırlandırılmış karakter kümesiyle okur. Eksik veya çelişkili kod tahmin edilmez; sağdaki listeyi gerçek menüyle karşılaştırın. Kaydetmeden önce görsel doğrulama gerekir. Okunamayan satır numaraları gösterilir.
