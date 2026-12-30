@@ -11,6 +11,7 @@ internal sealed class RegionView:Control {
     public Bitmap Image;
     public Rectangle Selection {get;private set;}
     public Page Page;
+    public Func<IEnumerable<Box>> ExtraRegions;
     bool drawing;Point start;
     public RegionView(){DoubleBuffered=true;BackColor=Color.FromArgb(32,42,54);Dock=DockStyle.Fill;}
     Rectangle Display(){
@@ -35,6 +36,7 @@ internal sealed class RegionView:Control {
                 if(r.CodeArea!=null)using(var p=new Pen(Color.Gold,2))e.Graphics.DrawRectangle(p,ToScreenRect(r.CodeArea.Rect()));
             }
         }
+        if(ExtraRegions!=null)foreach(var region in ExtraRegions())using(var p=new Pen(Color.LimeGreen,2))e.Graphics.DrawRectangle(p,ToScreenRect(region.Rect()));
         if(Selection.Width>0&&Selection.Height>0)using(var p=new Pen(Color.Yellow,2)){p.DashStyle=System.Drawing.Drawing2D.DashStyle.Dash;e.Graphics.DrawRectangle(p,ToScreenRect(Selection));}
     }
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(Image==null||!Display().Contains(e.Location)||e.Button!=MouseButtons.Left)return;drawing=true;Capture=true;start=ToImage(e.Location);Selection=Rectangle.Empty;Invalidate();}

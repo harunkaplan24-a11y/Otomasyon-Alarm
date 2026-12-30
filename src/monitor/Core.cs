@@ -254,8 +254,15 @@ internal static class Native {
         },IntPtr.Zero);return list;
     }
     internal static bool InForeground(IntPtr h){return GetForegroundWindow()==h;}
-    public static int CaptureChild(IntPtr h,string dest,bool background){
-        if(!IsWindow(h)||!Eligible(h)||!IsWindowVisible(h)||IsIconic(h))return 2;
+    static bool BridgeHost(IntPtr h){
+        try{
+            uint pid;GetWindowThreadProcessId(h,out pid);
+            using(var p=Process.GetProcessById((int)pid))
+                return String.Equals(p.MainModule.FileName,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase)&&Title(h).StartsWith("TMS - Explorer Köprüsü",StringComparison.Ordinal);
+        }catch{return false;}
+    }
+    public static int CaptureChild(IntPtr h,string dest,bool background,bool bridge=false){
+        if(!IsWindow(h)||!(bridge?BridgeHost(h):Eligible(h))||!IsWindowVisible(h)||IsIconic(h))return 2;
         Rect r;if(!GetWindowRect(h,out r))return 3;
         int w=r.R-r.L,hg=r.B-r.T;if(w<40||hg<40||w>5000||hg>3500)return 4;
         using(var b=new Bitmap(w,hg,PixelFormat.Format24bppRgb)){
@@ -277,10 +284,10 @@ internal static class Native {
             b.Save(dest,ImageFormat.Png);return 0;
         }
     }
-    public static Bitmap Capture(IntPtr h,bool background){
+    public static Bitmap Capture(IntPtr h,bool background,bool bridge=false){
         string path=Path.Combine(Path.GetTempPath(),"OA-"+Guid.NewGuid().ToString("N")+".png");
         try{
-            var pi=new ProcessStartInfo(Application.ExecutablePath,"--capture "+h.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+(background?"1":"0")+" \""+path+"\""){UseShellExecute=false,CreateNoWindow=true};
+            var pi=new ProcessStartInfo(Application.ExecutablePath,(bridge?"--bridge-capture ":"--capture ")+h.ToInt64().ToString(CultureInfo.InvariantCulture)+" "+(background?"1":"0")+" \""+path+"\""){UseShellExecute=false,CreateNoWindow=true};
             using(var p=Process.Start(pi)){if(!p.WaitForExit(5000)){p.Kill();p.WaitForExit(1000);return null;}if(p.ExitCode!=0||!File.Exists(path))return null;}
             using(var image=new Bitmap(path))return new Bitmap(image);
         }catch{return null;}finally{try{File.Delete(path);}catch{}}

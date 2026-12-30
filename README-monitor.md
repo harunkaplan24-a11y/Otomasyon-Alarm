@@ -1,3 +1,21 @@
+# Otomasyon Alarm 0.7 — Explorer Köprüsü
+
+**Yeni Explorer Köprüsü** düğmesi Windows'un kurulu Internet Explorer WebBrowser/ActiveX motorunu uygulama içinde barındırır. x86 .NET Framework ile derlenmiştir. IE'nin masaüstü uygulaması yerine bu bileşen kullanılır; TMS'nin gerçek Java appletinin bu bileşende yüklenmesi ve otomatik tıklamaya yanıt vermesi hedef bilgisayarda henüz doğrulanmadı. Java ve IE güvenlik ayarlarını düşürmeyin. Uygulama yalnızca kendi EXE'si için IE11 belge modu seçer. TMS'nin çalışması için harici açılır pencere gerekiyorsa bu pilotta açılır pencereler engellenir; bunu hata olarak bildirin.
+
+1. ZIP'i OCR klasörüyle tamamen çıkarın. OtomasyonAlarm.exe → **Explorer Köprüsü**.
+2. TMS adresini yazıp **Bağlan**. Parolanızı ve kullanıcı adınızı TMS'nin gerçek giriş ekranına yazın. Yardımcı uygulama parolayı yakalamaz, kaydetmez, giriş işlemi yapmaz. Java şeması görünmüyorsa önce bu durumu çözmek gerekir.
+3. Bir klima santralini açın, diğer santrallerin menü bağlantıları görünür olsun. **Yeni şablon**. Sol taraftaki görüntüden sadece değişen ekipman başlığını çerçeveleyin (örn. KS-MH-01) ve **Başlığı seç**. Başlık sol menüdeki sabit kayıt değil, sayfa içindeki ekipman kodu olmalı.
+4. Menüde görünen bağlantıların tamamını çerçeveleyin; satır ve sütun sayısını doğru girin → **Menüyü seç ve kodları oku**. Aynı düzenli menüdeki tüm okunabilir kodlar listeye gelir. İstediklerinizi işaretleyin. Sayfa başlığı menü kodundan farklıysa sağdaki başlık sütununda düzeltin.
+5. Ortak arıza/donma/ASP/VANT/FK durum kutuları veya depo değerlerini **Durum / depo alanı ekle** ile bir kere seçin. Isıtıcı tablosu için bütün veri gövdesinin 10 sütununu seçin (başlık hariç), satır sayısını girin → **10 sütunlu tabloyu seç**. Her sayfada mahal kodları tekrar okunur; özel kural 25 °C üstü ve STOP veya NORMAL, ek arıza kuralı ayrı. Aynı geometri ve satır sayısıyla uyumlu sayfalar bir şablona alınabilir; farklı düzen için yeni şablon gerekir.
+6. **Test et ve kaydet**. Okunan değerler/başlık/menü doğrulanmalıdır. İlk denemede iki ekipmanla başlayın. Oturum yalnız görüntüleme yetkili olmalıdır; program yetkiyi kontrol edemez. Kumanda yetkili hesapta otomatik tıklama kullanmayın.
+7. Köprü ekranında şablonu seçin, şablondaki ekipmanlardan birini açın, yalnız görüntüleme kutusunu doğrulayın → **Taramayı başlat**. Bekleme ayarı sayfa yükleme süresi; tekrar 0 ise bir tur, pozitif ise dakika aralığıyla tekrar. Ayrı şablonlar ayrı turlar halinde çalışır. Aktif turda köprü penceresinin boyutunu değiştirmeyin, küçültmeyin ya da kullanmayın. Gömülü Java güncel arka plan görüntüsü veriyorsa ve tıklamayı kabul ediyorsa diğer Windows/TMS pencerelerini kullanabilirsiniz.
+8. Tur bittiğinde sonuçlar listelenir. Sağ tık → **Excel olarak kaydet**. Son rapor %LOCALAPPDATA%\OtomasyonAlarm\kopru_son_tur.xlsx. Şablon ve alarm hafızası ayrı yerel JSON dosyalarında kalır.
+
+Otomatik tıklama sadece seçili menü bölgesinin doğrulanmış tek koduna, tarayıcı içindeki Java canvas'a yönlendirilir. Başlık/menü uyuşmazlığı, okunamayan hedef, boyut değişimi veya Java tıklamasının başarısızlığı turun durmasına neden olur. Uygulama menüyü otomatik kaydırmaz ve açılır kategori menülerini kendi keşfetmez. Görüntülerin güncelliği ve arka plan çalışma yeteneği sahada doğrulanmalıdır. Hastane ana alarm sistemi çalışmaya devam etmelidir. Önceki Explorer turu ve sabit pencere modları korunmuştur.
+
+---
+
+
 # Otomasyon Alarm 0.6 — Explorer turu (saha doğrulaması gereken pilot)
 
 ## Bu sürümde iki çalışma biçimi var
