@@ -36,7 +36,7 @@ internal sealed class AutoChoiceForm:Form {
         top.Controls.Add(byInterval);top.Controls.Add(Ui.Buttons(interval,Ui.Label("dakikada bir")));
         var note=new Label{Dock=DockStyle.Bottom,Height=54,Text="Saatler Windows yerel saatine göre her gün tekrarlanır. Uygulama kapalıyken tarama yapılmaz.",ForeColor=Color.DimGray};
         schedule.Controls.Add(times);schedule.Controls.Add(note);schedule.Controls.Add(top);
-        var split=new SplitContainer{Dock=DockStyle.Fill,FixedPanel=FixedPanel.Panel2,Panel2MinSize=270,Size=new Size(1100,580),SplitterDistance=790};split.Panel1.Controls.Add(left);split.Panel2.Controls.Add(schedule);
+        var split=new SplitContainer{Dock=DockStyle.Fill,Size=new Size(1100,580),FixedPanel=FixedPanel.Panel2};split.Panel1MinSize=100;split.Panel2MinSize=240;split.SplitterDistance=Math.Max(split.Panel1MinSize,Math.Min(790,split.Width-split.Panel2MinSize-split.SplitterWidth));split.Panel1.Controls.Add(left);split.Panel2.Controls.Add(schedule);
         var bar=Ui.Buttons(Ui.Button("Kaydet",delegate{data.ByClock=byClock.Checked;data.Interval=(int)interval.Value;DialogResult=DialogResult.OK;Close();}),Ui.Button("Vazgeç",delegate{Close();}),Ui.Label("Yeşil ✓ = tanınan alanlar iki okumada doğrulandı; alarm olmadığı anlamına gelmez."));
         bar.Dock=DockStyle.Bottom;Controls.Add(split);Controls.Add(bar);Render();RefreshTimes();
     }
@@ -142,7 +142,7 @@ internal sealed class AutoForm:Form {
             SaveSettings();
             if(closing){Close();return;}
             if(armed&&!storageError){try{next=AutoClock.Next(DateTime.Now,data);}catch{armed=false;}}Render();
-            if(wasDiscovery&&data.Entries.Count>0&&!storageError)Choose();else if(!wasDiscovery&&!armed&&!storageError&&last!=null)Report();
+            if(wasDiscovery&&data.Entries.Any(x=>x.Status=="Keşfedildi")&&!storageError)Choose();else if(!wasDiscovery&&!armed&&!storageError&&last!=null)Report();
         };
     }
     void Discover(){
@@ -156,7 +156,7 @@ internal sealed class AutoForm:Form {
             // Keep existing choices and mark unvisited old entries as stale, never silently scanned.
             var old=data.Entries.ToDictionary(x=>x.Id,x=>x.Selected);
             foreach(var row in data.Entries){row.Status="Önceki keşif / doğrulanmadı";row.Selected=false;}
-            discovering=true;issues=new List<string>();var navigator=BeginWorker();CreateWorker();var w=worker;var token=cancel.Token;
+            status.Text="Ana menü okunuyor… Keşif otomatik başlayacak.";discovering=true;issues=new List<string>();var navigator=BeginWorker();CreateWorker();var w=worker;var token=cancel.Token;
             w.DoWork+=delegate(object s,DoWorkEventArgs e){
                 try{navigator.Discover(entry=>{if(old.ContainsKey(entry.Id))entry.Selected=old[entry.Id];w.ReportProgress(0,new AutoProgress{Entry=entry,Status="Keşfedildi"});},msg=>w.ReportProgress(0,new AutoProgress{Message=msg}),issues);}
                 catch(OperationCanceledException){issues.Add("Keşif durduruldu; liste eksik.");}

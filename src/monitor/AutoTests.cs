@@ -8,6 +8,27 @@ using System.Threading;
 namespace AlarmMonitor {
 internal static class AutoTests {
     static void Check(bool ok,string reason){if(!ok)throw new Exception(reason);}
+    public static int OcrRun(){
+        string log=Environment.GetEnvironmentVariable("OA_AUTO_LOG");
+        try{
+            string[] labels={"Klima Santralleri","Fanlar","FCU","Ameliyathaneler","Vav'ler","Isitma Sistemi","Sogutma Sistemi","Diger Sistemler","Trijen Sistemi"};
+            using(var image=new Bitmap(1588,892))
+            using(var g=Graphics.FromImage(image))
+            using(var font=new Font("Arial",14,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var brush=new SolidBrush(Color.FromArgb(203,236,254)))
+            using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center}){
+                g.Clear(Color.White);g.FillRectangle(Brushes.Gray,15,133,1550,52);
+                for(int n=0;n<labels.Length;n++){
+                    var r=new Rectangle(122+n*150,151,148,22);g.FillRectangle(brush,r);g.DrawRectangle(Pens.Gray,r);
+                    g.DrawString(labels[n],font,Brushes.Black,r,fmt);
+                }
+                var words=AutoVision.Read(image,CancellationToken.None);
+                var s=AutoVision.Analyze(image,words,CancellationToken.None,false,true);
+                Check(AutoVision.BlueHome(s)&&AutoVision.TopGroups(s)==9,"nine blue tabs OCR: "+s.TopDiagnostic);
+                if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Nine blue navigation tabs recognized with no home button: "+s.TopDiagnostic);
+            }return 0;
+        }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}
+    }
     static AutoText Word(string s,int x,int y,int w,string line){return new AutoText{Text=s,Box=new Box{X=x,Y=y,W=w,H=15},Confidence=95,Line=line};}
     public static int Run(){
         string log=Environment.GetEnvironmentVariable("OA_AUTO_LOG");
@@ -40,7 +61,15 @@ internal static class AutoTests {
                 var scr=AutoVision.Analyze(b,words,CancellationToken.None,true,false);
                 Check(scr.HeaterRows==2&&scr.Observations.Any(x=>x.Rule.Name.StartsWith("T1-K1-55")&&x.Rule.Kind=="heater"&&x.Reading.State==1)&&scr.Observations.Any(x=>x.Rule.Name.StartsWith("T1-K1-56")&&x.Rule.Kind=="heater"&&x.Reading.State==0),"heater same row");
             }
-            if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Auto navigation whitelist, explicit fault/tank/heat values, schedule rollover, interval: passed. Synthetic, no live connection.");
+            var choice=new AutoSettings();choice.Entries.Add(new AutoEntry{Id="KLIMA SANTRALLERI / KS-MH-01",Name="KS-MH-01",Group="KLIMA SANTRALLERI",Route=new List<string>{"KLIMA SANTRALLERI","KS-MH-01"}});
+            using(var dialog=new AutoChoiceForm(choice)){dialog.Show();System.Windows.Forms.Application.DoEvents();dialog.Size=new Size(880,500);System.Windows.Forms.Application.DoEvents();dialog.Close();}
+            using(var b=new Bitmap(1200,700)){
+                using(var g=Graphics.FromImage(b)){g.Clear(Color.White);g.FillRectangle(new SolidBrush(Color.FromArgb(203,236,254)),50,20,1100,45);}
+                var words=new List<AutoText>{Word("Klima",100,34,45,"a"),Word("Santralleri",151,34,75,"a"),Word("Fanlar",320,34,65,"b"),Word("FCU",490,34,35,"c"),Word("Vav'ler",650,34,68,"d")};
+                var scr=AutoVision.Analyze(b,words,CancellationToken.None,false,false);
+                Check(AutoVision.BlueHome(scr)&&AutoVision.MenuReady(scr)&&AutoVision.TopGroups(scr)==4&&!scr.Links.Any(x=>x.Key==AutoVision.Home),"blue landing menu without Ana Sayfa");
+            }
+            if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Blue home menu with no Ana Sayfa, selection/splitter window tested; Auto navigation whitelist, explicit fault/tank/heat values, schedule rollover, interval: passed. Synthetic, no live connection.");
             return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}
     }

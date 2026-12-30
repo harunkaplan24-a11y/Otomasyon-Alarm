@@ -1,4 +1,6 @@
-# Otomasyon Alarm 0.8.0 — Otomatik keşif (pilot)
+# Otomasyon Alarm 0.8.1 — Otomatik keşif (pilot)
+
+TMS giriş sonrası ana sayfadaki açık mavi üst menü düğmelerini de tanır. Ana Sayfa düğmesi bulunması şart değildir: aynı sırada üç veya daha çok tanınan kategori varsa keşfe o menüden başlanır. Ekipman ve saat listesi panelinin başlangıç ölçüleri düzeltildi. Menü tanınamazsa tanınan üst bağlantılar yazılır.
 
 Ana ekranda **Otomatik keşif • Explorer** açın. TMS adresini yazın ve Java şemasına normal şekilde giriş yapın. Yalnız görüntüleme yetkili oturum kutusunu işaretleyin. Ana sayfa açıkken **Ekipmanları keşfet** seçeneğini çalıştırın. Program turuncu üst menü bağlantılarını, tanınan AHU/KAT bağlantılarını, Navigator düğmelerini ve tanınan ekipman liste kodlarını arar. Her tıklamada geçerli Java tuvali ve bağlantı görüntüsü tekrar doğrulanır. Tanınmayan / çelişkili bağlantılara tıklanmaz. 250 sayfa ve 4 seviyelik güvenlik sınırı vardır. Scroll ile gizli sayfalar ve tanınmayan düzenler garanti edilmez; keşif hatalarını inceleyin. Kutu çizmeden bulunan sayfaları grup filtresinden seçin.
 

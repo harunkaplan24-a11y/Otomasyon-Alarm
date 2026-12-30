@@ -34,11 +34,11 @@ internal sealed class AutoText {
     public string Text;public Box Box;public double Confidence;public string Line;
     public int X{get{return Box.X;}} public int Y{get{return Box.Y;}} public int Right{get{return Box.X+Box.W;}} public int CY{get{return Box.Y+Box.H/2;}}
 }
-internal sealed class AutoLink {public string Key;public Box Box;public string Digest;public bool Top;}
+internal sealed class AutoLink {public string Key;public Box Box;public string Digest;public bool Top;public bool Blue;}
 internal sealed class AutoObservation {public Rule Rule;public Reading Reading;}
 internal sealed class AutoScreen {
     public List<AutoLink> Links=new List<AutoLink>();public List<AutoObservation> Observations=new List<AutoObservation>();
-    public HashSet<string> Titles=new HashSet<string>();public string Signature;public Size Size;public bool HeaterHeader;public int HeaterRows;public int UnreadLabels;
+    public HashSet<string> Titles=new HashSet<string>();public string Signature;public string TopDiagnostic="";public Size Size;public bool HeaterHeader;public int HeaterRows;public int UnreadLabels;
 }
 internal static class AutoVision {
     static readonly string[] Groups={"KLIMA SANTRALLERI","FANLAR","FCU","AMELIYATHANELER","VAV","ISITMA SISTEMI","SOGUTMA SISTEMI","DIGER SISTEMLER","ELEKTRIKLI ISITICILAR","EGZOZ FANLARI","SOGUTMA KULELERI","TRIJEN SISTEMI","JET SOGUTMA CHILLER"};
@@ -59,13 +59,25 @@ internal static class AutoVision {
     }
     public static bool SafeKey(string key){return key==Home||Category(key)||Regex.IsMatch(key,@"^AHU LISTE-[1-9][0-9]?$")||Regex.IsMatch(key,@"^[0-9]{1,2}[.]? KAT$")||Code(key);}
     static bool Orange(Color c){return c.R>=155&&c.G>=75&&c.R>c.G+10&&c.G>c.B+7;}
+    static bool Blue(Color c){return c.R>=125&&c.B>=190&&c.G>=c.R+4&&c.B>=c.R+12;}
     static bool Gray(Color c){return c.R>=105&&c.R<=225&&Math.Abs(c.R-c.G)<12&&Math.Abs(c.R-c.B)<12;}
-    static bool Tone(Color c){return Orange(c)||Gray(c);}
+    static bool Tone(Color c){return Orange(c)||Gray(c)||Blue(c);}
     static bool Painted(Bitmap b,Box a,bool orange){
         int x1=Math.Max(0,a.X-8),x2=Math.Min(b.Width,a.X+a.W+8),y1=Math.Max(0,a.Y-4),y2=Math.Min(b.Height,a.Y+a.H+4);
-        int count=0,yes=0;for(int y=y1;y<y2;y+=2)for(int x=x1;x<x2;x+=2){count++;Color c=b.GetPixel(x,y);if(orange?Orange(c):Tone(c))yes++;}
+        int count=0,yes=0;for(int y=y1;y<y2;y+=2)for(int x=x1;x<x2;x+=2){count++;Color c=b.GetPixel(x,y);if(orange?(Orange(c)||Blue(c)):Tone(c))yes++;}
         return count>0&&yes*100/count>=22;
     }
+    static bool BlueFill(Bitmap b,Box a){
+        int count=0,yes=0;for(int y=Math.Max(0,a.Y-3);y<Math.Min(b.Height,a.Y+a.H+3);y+=2)
+            for(int x=Math.Max(0,a.X-5);x<Math.Min(b.Width,a.X+a.W+5);x+=2){count++;if(Blue(b.GetPixel(x,y)))yes++;}
+        return count>0&&yes*100/count>=22;
+    }
+    public static int TopGroups(AutoScreen s){return s.Links.Where(x=>x.Top&&Category(x.Key)).Select(x=>x.Key).Distinct().Count();}
+    public static bool MenuReady(AutoScreen s){
+        var links=s.Links.Where(x=>x.Top&&Category(x.Key)).ToList();
+        return links.Any(a=>links.Where(b=>Math.Abs((a.Box.Y+a.Box.H/2)-(b.Box.Y+b.Box.H/2))<=Math.Max(22,a.Box.H*2)).Select(b=>b.Key).Distinct().Count()>=3);
+    }
+    public static bool BlueHome(AutoScreen s){return MenuReady(s)&&s.Links.Where(x=>x.Top&&x.Blue&&Category(x.Key)).Select(x=>x.Key).Distinct().Count()>=3;}
     static string Quote(string s){return "\""+s+"\"";}
     internal static List<AutoText> Read(Bitmap image,CancellationToken token){
         token.ThrowIfCancellationRequested();int scale=image.Width<=2050&&image.Height<=1600?2:1;
@@ -111,7 +123,39 @@ internal static class AutoVision {
     static void AddLink(Bitmap b,AutoScreen screen,string key,Box box,bool top){
         if(!SafeKey(key)||!box.Inside(b))return;
         if(screen.Links.Any(x=>x.Key==key&&x.Box.Rect().IntersectsWith(box.Rect())))return;
-        screen.Links.Add(new AutoLink{Key=key,Box=box,Digest=BridgeLogic.Digest(b,box),Top=top});
+        screen.Links.Add(new AutoLink{Key=key,Box=box,Digest=BridgeLogic.Digest(b,box),Top=top,Blue=top&&BlueFill(b,box)});
+    }
+    // If sparse OCR missed the light-blue root bar, isolate its colored buttons
+    // from the background and OCR each independently. Never invent button names.
+    static void BlueBar(Bitmap b,AutoScreen s,CancellationToken token){
+        if(MenuReady(s))return;
+        var best=new List<Rectangle>();int bestY=0;
+        for(int y=3;y<Math.Min(b.Height/3,330);y+=2){
+            var runs=new List<Rectangle>();int start=-1;
+            for(int x=0;x<=b.Width;x++){
+                bool on=x<b.Width&&Blue(b.GetPixel(x,y));
+                if(on&&start<0)start=x;
+                if(!on&&start>=0){
+                    int w=x-start;
+                    if(w>=45&&w<=b.Width/3)runs.Add(new Rectangle(start,y,w,1));
+                    start=-1;
+                }
+            }
+            if(runs.Count>=3&&runs.Count>best.Count&&runs.Count<=18){best=runs;bestY=y;}
+        }
+        if(best.Count<3)return;
+        var found=new List<KeyValuePair<string,Box>>();
+        foreach(var r in best){
+            token.ThrowIfCancellationRequested();int px=Math.Min(b.Width-1,r.X+Math.Max(3,r.Width/10)),t=bestY,bot=bestY;
+            while(t>0&&Blue(b.GetPixel(px,t-1))&&bestY-t<65)t--;
+            while(bot+1<b.Height&&Blue(b.GetPixel(px,bot+1))&&bot-bestY<65)bot++;
+            if(bot-t<8||bot-t>65)continue;
+            var box=new Box{X=r.X+1,Y=t,W=r.Width-2,H=bot-t+1};if(!box.Inside(b))continue;
+            var o=Ocr.Read(b,new[]{box},false,3,"tur+eng")[0];string key=Key(o.Text);
+            if(o.Confidence>=65&&(Category(key)||key==Home))found.Add(new KeyValuePair<string,Box>(key,box));
+        }
+        if(found.Where(x=>Category(x.Key)).Select(x=>x.Key).Distinct().Count()<3)return;
+        foreach(var f in found)AddLink(b,s,f.Key,f.Value,true);
     }
     static void Navigator(Bitmap b,AutoScreen s,List<AutoText> phrases,CancellationToken token){
         var head=phrases.Where(x=>Key(x.Text)=="NAVIGATOR"&&x.X<b.Width/4&&x.Y<b.Height/2&&x.Confidence>=50).OrderBy(x=>x.Y).FirstOrDefault();
@@ -219,7 +263,7 @@ internal static class AutoVision {
     }
     public static AutoScreen Analyze(Bitmap b,List<AutoText> words,CancellationToken token,bool readFields=true,bool navigator=true){
         var s=new AutoScreen{Size=b.Size};var p=Phrases(words);
-        var menuContext=p.Any(x=>x.Y<b.Height/4&&Key(x.Text)==Home&&Painted(b,x.Box,true));
+        var menuContext=p.Any(x=>x.Y<b.Height/4&&Key(x.Text)==Home&&Painted(b,x.Box,true))||p.Where(x=>x.Y<b.Height/4&&Category(Key(x.Text))&&Painted(b,x.Box,true)).Select(x=>Key(x.Text)).Distinct().Count()>=3;
         foreach(var a in p.Where(x=>x.Confidence>=55).OrderByDescending(x=>x.Box.W)){
             string key=Key(a.Text);
             if(a.Y<b.Height/4&&(key==Home||Category(key))&&Painted(b,a.Box,true))AddLink(b,s,key,a.Box,true);
@@ -227,7 +271,9 @@ internal static class AutoVision {
             if(a.Y<b.Height/6&&a.X>b.Width/3&&a.Confidence>=60)
                 foreach(var piece in Logic.Normalize(a.Text).Split('/'))if(Code(piece.Trim()))s.Titles.Add(Key(piece.Trim()));
         }
-        if(navigator)Navigator(b,s,p,token);
+        if(navigator){BlueBar(b,s,token);Navigator(b,s,p,token);}
+        s.TopDiagnostic=String.Join(", ",s.Links.Where(x=>x.Top).Select(x=>x.Key).Distinct());
+        if(String.IsNullOrEmpty(s.TopDiagnostic))s.TopDiagnostic="tanınan bağlantı yok";
         bool listContext=p.Any(x=>x.Y<b.Height/3&&Regex.IsMatch(Logic.Normalize(x.Text),@"^(SANTRAL ADI|FAN ADI|CIHAZ ADI|EKIPMAN ADI)$"));
         if(menuContext&&listContext)foreach(var a in p.Where(x=>x.X<b.Width/2&&x.Y>b.Height/10&&x.Confidence>=65&&Code(x.Text)&&Painted(b,x.Box,false)))AddLink(b,s,Key(a.Text),a.Box,false);
         if(readFields)ReadObservations(s,p,words,b.Width,b.Height);
@@ -255,9 +301,15 @@ internal sealed class AutoNavigator {
         return next;
     }
     AutoScreen Root(){
-        var s=Screen();s=Follow(s,AutoVision.Home);
-        if(s.Links.Count(x=>x.Top&&AutoVision.Category(x.Key))<2)throw new IOException("Ana Sayfa üst menüsü doğrulanamadı. TMS ana sayfasını açın.");
-        return s;
+        var s=Screen();
+        // Real TMS landing page has a light-blue category bar and NO home link.
+        if(AutoVision.BlueHome(s))return s;
+        int homes=s.Links.Count(x=>x.Key==AutoVision.Home);
+        if(homes==1){
+            s=Follow(s,AutoVision.Home);
+            if(AutoVision.MenuReady(s))return s;
+        }else if(AutoVision.MenuReady(s))return s;
+        throw new IOException("Üst ekipman menüsü doğrulanamadı. Tanınan menüler: "+s.TopDiagnostic+". Ana sayfanın üst kısmını kontrol edin.");
     }
     AutoScreen Open(List<string> route){
         // Adjacent verified equipment pages often share the Navigator. Avoid a full
@@ -271,7 +323,7 @@ internal sealed class AutoNavigator {
     }
     static string EntryKey(List<string> route){return String.Join(" / ",route);}
     public List<AutoEntry> Discover(Action<AutoEntry> found,Action<string> progress,List<string> issues){
-        var result=new List<AutoEntry>();var root=Root();var pending=new Queue<List<string>>();
+        progress("Ana menü okunuyor…");var result=new List<AutoEntry>();var root=Root();progress("Tanınan üst menüler: "+root.TopDiagnostic);var pending=new Queue<List<string>>();
         foreach(var l in root.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)).Select(x=>x.Key).Distinct())pending.Enqueue(new List<string>{l});
         var seen=new HashSet<string>();int tried=0;
         while(pending.Count>0&&tried<250){

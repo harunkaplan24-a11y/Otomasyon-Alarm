@@ -83,6 +83,13 @@ jobs:
           $p = Start-Process (Get-Item dist/OtomasyonAlarm.exe).FullName -ArgumentList '--bridge-ocr-test' -PassThru -Wait
           if (Test-Path bridge-ocr-test.txt) { Get-Content bridge-ocr-test.txt }
           if ($p.ExitCode -ne 0) { throw "Bridge OCR failed $($p.ExitCode)" }
+      - name: Verify blue landing menu OCR
+        shell: pwsh
+        run: |
+          $env:OA_AUTO_LOG = "$pwd\auto-ocr-test.txt"
+          $p = Start-Process (Get-Item dist/OtomasyonAlarm.exe).FullName -ArgumentList '--auto-ocr-test' -PassThru -Wait
+          if (Test-Path auto-ocr-test.txt) { Get-Content auto-ocr-test.txt }
+          if ($p.ExitCode -ne 0) { throw "Blue landing menu OCR failed $($p.ExitCode)" }
       - name: ZIP
         shell: pwsh
         run: |
@@ -97,6 +104,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v0.8.0-monitor-$env:GITHUB_RUN_NUMBER"
-          gh release create $tag OtomasyonAlarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Otomasyon Alarm 0.8.0 - Otomatik keşif ve saat planı" --notes "Pilot: gorunen taniyan gezinme baglantilari, ekipman listesi, saat veya dakika plani, yerel hafiza ve XLSX. Canli Java gezinme ve tum sayfalari kapsama sahada dogrulanmadi. Salt goruntuleme yetkili oturum kullanin." --prerelease
+          $tag = "v0.8.1-monitor-$env:GITHUB_RUN_NUMBER"
+          gh release create $tag OtomasyonAlarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Otomasyon Alarm 0.8.1 - Otomatik keşif ve saat planı" --notes "Pilot: gorunen taniyan gezinme baglantilari, ekipman listesi, saat veya dakika plani, yerel hafiza ve XLSX. Canli Java gezinme ve tum sayfalari kapsama sahada dogrulanmadi. Salt goruntuleme yetkili oturum kullanin." --prerelease
           if ($LASTEXITCODE -ne 0) { throw "Release failed" }
