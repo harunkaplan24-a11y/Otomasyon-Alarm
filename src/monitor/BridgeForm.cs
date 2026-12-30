@@ -13,7 +13,7 @@ internal sealed class BridgeEditor:Form {
     public BridgeProfile Profile;
     readonly RegionView view=new RegionView();
     readonly TextBox name=new TextBox{Width=265};
-    readonly NumericUpDown rows=new NumericUpDown{Minimum=1,Maximum=120,Value=10},cols=new NumericUpDown{Minimum=1,Maximum=12,Value=1};
+    readonly NumericUpDown rows=new NumericUpDown{Minimum=1,Maximum=120,Value=19},cols=new NumericUpDown{Minimum=1,Maximum=12,Value=1};
     readonly NumericUpDown heaterRows=new NumericUpDown{Minimum=1,Maximum=100,Value=8};
     readonly CheckBox normal=new CheckBox{Text="Normal yazanları da raporla",AutoSize=true};
     readonly DataGridView targets=new DataGridView{Dock=DockStyle.Top,Height=170,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill};
@@ -36,7 +36,7 @@ internal sealed class BridgeEditor:Form {
         heaterRows.Value=Math.Max(1,Math.Min(100,Profile.HeaterRows==0?8:Profile.HeaterRows));normal.Checked=Profile.ListNormal;
         stack.Controls.Add(Ui.Label("Şablon adı"));stack.Controls.Add(name);
         stack.Controls.Add(Ui.Label("1. Ekipman başlığını çerçeveleyin"));
-        stack.Controls.Add(Ui.Button("Başlığı seç",delegate{try{Profile.Template.Anchor=Selection();view.Invalidate();Hint("Mavi alan her sayfada farklı ekipman kodunu okumalı.");}catch(Exception e){Error(e);}}));
+        stack.Controls.Add(Ui.Button("Başlığı seç",delegate{try{Profile.Template.Anchor=Selection();view.Invalidate();Hint("Üstteki başlık satırının tamamını genişçe çerçeveleyin. KS kodu ardından /EF kodları gelse de tanınır.");}catch(Exception e){Error(e);}}));
         stack.Controls.Add(Ui.Label("2. Ekipman menüsünün tamamını seçin"));
         stack.Controls.Add(Ui.Buttons(Ui.Label("Satır"),rows,Ui.Label("Sütun"),cols));
         stack.Controls.Add(Ui.Button("Menüyü seç ve kodları oku",delegate{ReadMenu();}));
@@ -52,8 +52,11 @@ internal sealed class BridgeEditor:Form {
         stack.Controls.Add(Ui.Buttons(Ui.Label("Veri satırı"),heaterRows,Ui.Button("10 sütunlu tabloyu seç",delegate{try{Profile.HeaterBody=Selection();Profile.HeaterRows=(int)heaterRows.Value;view.Invalidate();Hint("Başlık hariç bütün 10 sütunlu tablo seçilmeli. Her mahal kodu tarama sırasında yeniden okunur.");}catch(Exception e){Error(e);}})));
         stack.Controls.Add(Ui.Button("Isıtıcı tablosunu kaldır",delegate{Profile.HeaterBody=null;view.Invalidate();}));
         stack.Controls.Add(hint);RefreshFields();
-        var bottom=Ui.Buttons(Ui.Button("Şablonu test et",delegate{Test(false);}),Ui.Button("Test et ve kaydet",delegate{Test(true);}),Ui.Button("Vazgeç",delegate{Close();}));bottom.Dock=DockStyle.Bottom;
-        Controls.Add(split);Controls.Add(bottom);
+        var bottom=Ui.Buttons(Ui.Button("Şablonu test et",delegate{Test(false);}),Ui.Button("Test et ve kaydet",delegate{Test(true);}),Ui.Button("Vazgeç",delegate{Close();}));bottom.Dock=DockStyle.Fill;bottom.AutoSize=false;bottom.WrapContents=false;
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=new Padding(0),Padding=new Padding(0)};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
+        layout.Controls.Add(split,0,0);layout.Controls.Add(bottom,0,1);Controls.Add(layout);
         Hint("Sol görüntüde fareyle çerçeve çizin, sonra sağdaki uygun düğmeye basın. Menünün yalnızca sayfa açan bağlantılarını seçin.");
     }
     Box Selection(){var r=view.Selection;if(r.Width<8||r.Height<8)throw new IOException("Önce sol görüntü üzerinde alanı çerçeveleyin.");return Box.From(r);}
@@ -80,7 +83,8 @@ internal sealed class BridgeEditor:Form {
             foreach(var item in found.Where(i=>!duplicates.Contains(i.Label))){
                 string heading;targets.Rows.Add(true,item.Label,old.TryGetValue(item.Label,out heading)?heading:item.Label);
             }
-            Hint(found.Count+" bağlantı okundu. Gezilmesini istediğiniz kodları işaretleyin. Başlık farklıysa sağ sütunda düzeltin. Tekrarlanan kodlar alınmaz.");
+            Hint(targets.Rows.Count+"/"+(Profile.Rows*Profile.Cols)+" bağlantı okundu. Eksikse menüyü yeniden seçin. KS başlığındaki /EF kodları için ayrı giriş gerekmez.");
+            if(targets.Rows.Count<Profile.Rows*Profile.Cols)MessageBox.Show(this,targets.Rows.Count+" bağlantı tanındı, "+(Profile.Rows*Profile.Cols-targets.Rows.Count)+" hücre listelenmedi. Ekrandaki kodlarla karşılaştırın; eksik santral otomatik taranmaz.","Menü okuma sonucu");
             if(targets.Rows.Count==0)throw new IOException("Menü kodu okunamadı. Sadece görünen bağlantıların çerçevesini ve gerçek satır/sütun sayısını kontrol edin.");
         }catch(Exception e){Error(e);}finally{Cursor=Cursors.Default;}
     }
@@ -105,8 +109,16 @@ internal sealed class BridgeEditor:Form {
         }catch(Exception e){Error(e);}finally{Cursor=Cursors.Default;}
     }
 }
+internal sealed class BridgeBrowser:WebBrowser {
+    public void SetZoom(int percent){
+        if(percent<50||percent>150)throw new ArgumentOutOfRangeException("percent");
+        dynamic control=ActiveXInstance;object input=percent,output=null;
+        control.ExecWB(63,2,ref input,ref output);
+    }
+}
 internal sealed class BridgeForm:Form {
-    readonly WebBrowser browser=MakeBrowser();
+    readonly BridgeBrowser browser=MakeBrowser();
+    readonly ComboBox zoom=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=75};
     readonly TextBox address=new TextBox{Width=390};
     readonly ComboBox profiles=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=250};
     readonly NumericUpDown wait=new NumericUpDown{Minimum=2,Maximum=120,Value=5,Width=48},repeat=new NumericUpDown{Minimum=0,Maximum=1440,Value=0,Width=55};
@@ -120,17 +132,18 @@ internal sealed class BridgeForm:Form {
     readonly string file=Path.Combine(Store.Dir,"kopru_sablonlari.json"),memoryFile=Path.Combine(Store.Dir,"kopru_hafiza.json"),reportFile=Path.Combine(Store.Dir,"kopru_son_tur.xlsx");
     List<BridgeProfile> data;CancellationTokenSource cancel;bool working,active;BridgeProfile current;BridgeSession session;Memory memory;
     string authorizedOrigin="";DateTime next;TourReport last;
-    static WebBrowser MakeBrowser(){
+    static BridgeBrowser MakeBrowser(){
         // Only the hosting executable's document mode. Java/IE security is untouched.
         try{using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_BROWSER_EMULATION")){
             string exe=Path.GetFileName(Application.ExecutablePath);if(key.GetValue(exe)==null)key.SetValue(exe,11001,RegistryValueKind.DWord);
         }}catch{}
-        return new WebBrowser{Dock=DockStyle.Fill,ScriptErrorsSuppressed=false};
+        return new BridgeBrowser{Dock=DockStyle.Fill,ScriptErrorsSuppressed=false};
     }
     public BridgeForm(Config config){
         cfg=config;Text="TMS - Explorer Köprüsü";WindowState=FormWindowState.Maximized;MinimumSize=new Size(960,600);Font=new Font("Segoe UI",10);
         data=Store.Load<List<BridgeProfile>>(file);if(data==null)throw new IOException("Köprü şablon dosyası okunamadı.");
-        nav=Ui.Buttons(Ui.Label("TMS adresi"),address,Ui.Button("Bağlan",delegate{Connect();}),Ui.Button("Geri",delegate{if(browser.CanGoBack)browser.GoBack();}),Ui.Button("Yenile",delegate{browser.Refresh();}));
+        zoom.Items.AddRange(new object[]{"50","67","75","80","90","100","125"});zoom.SelectedItem="100";
+        nav=Ui.Buttons(Ui.Label("TMS adresi"),address,Ui.Button("Bağlan",delegate{Connect();}),Ui.Button("Geri",delegate{if(browser.CanGoBack)browser.GoBack();}),Ui.Button("Yenile",delegate{browser.Refresh();}),Ui.Label("Görünüm %"),zoom,Ui.Button("Uygula",delegate{ZoomPage();}));
         address.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Connect();}};
         start=Ui.Button("Taramayı başlat",delegate{StartTour();});stop=Ui.Button("Durdur",delegate{Stop();});stop.Enabled=false;
         reportButton=Ui.Button("Son rapor / Excel",delegate{Report();});
@@ -150,6 +163,10 @@ internal sealed class BridgeForm:Form {
         tray.Visible=true;tray.DoubleClick+=delegate{if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Maximized;Activate();};
     }
     static string Origin(Uri uri){return uri!=null&&(uri.Scheme=="http"||uri.Scheme=="https")?uri.GetLeftPart(UriPartial.Authority):"";}
+    void ZoomPage(){
+        try{browser.SetZoom(Convert.ToInt32(zoom.SelectedItem));status.Text="Tarayıcı görünümü %"+zoom.SelectedItem+". Java şemasının tamamını kontrol edin. Yeni şablonu bu ölçekte oluşturun.";}
+        catch(Exception ex){MessageBox.Show(this,"IE yakınlaştırması uygulanamadı. "+ex.Message,"Görünüm");}
+    }
     void Connect(){
         Uri uri;if(!Uri.TryCreate(address.Text.Trim(),UriKind.Absolute,out uri)){
             Uri.TryCreate("http://"+address.Text.Trim(),UriKind.Absolute,out uri);

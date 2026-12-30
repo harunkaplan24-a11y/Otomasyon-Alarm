@@ -24,7 +24,7 @@ public sealed class BridgeProfile {
     public decimal HeaterThreshold{get;set;}
     public bool ListNormal{get;set;}
     public List<BridgeTarget> Targets{get;set;}
-    public BridgeProfile(){Id=Guid.NewGuid().ToString("N");Name="Klima santralleri";Template=new Page();Rows=10;Cols=1;HeaterThreshold=25;Targets=new List<BridgeTarget>();}
+    public BridgeProfile(){Id=Guid.NewGuid().ToString("N");Name="Klima santralleri";Template=new Page();Rows=19;Cols=1;HeaterThreshold=25;Targets=new List<BridgeTarget>();}
     public override string ToString(){return Name+" ("+Targets.Count+")";}
     public List<Box> Cells(){
         if(Menu==null||Rows<1||Cols<1||Rows*Cols>120||Menu.W/Cols<16||Menu.H/Rows<11)throw new IOException("Menü alanı veya satır/sütun sayısı geçersiz.");
@@ -51,29 +51,56 @@ internal sealed class BridgeMenuItem {
     public Box Area;public string Label;public string Fingerprint;
 }
 internal static class BridgeLogic {
+    // Normalize only bounded equipment-code punctuation variations; never turn a command into a page name.
+    public static string MenuKey(string label){
+        string key=Logic.Normalize(label);
+        var m=Regex.Match(key,@"^(KS|EF)\s*[-.]\s*([A-Z]{1,3}[0-9]?)\s*[-. ]?\s*([0-9]{2,3}[A-Z]?)$");
+        return m.Success?m.Groups[1].Value+"-"+m.Groups[2].Value+"-"+m.Groups[3].Value:key;
+    }
+    public static bool HeadingMatches(string read,string expected){
+        string s=Logic.Normalize(read), e=Logic.Normalize(expected);
+        if(s==e)return true;
+        var parts=s.Split('/');
+        string first=MenuKey(parts[0]),wanted=MenuKey(e);
+        if(!Regex.IsMatch(wanted,@"^KS-[A-Z]{1,3}[0-9]?-[0-9]{2,3}[A-Z]?$")||first!=wanted)return false;
+        // TMS detail titles may append associated exhaust fan codes.
+        return parts.Skip(1).All(x=>Regex.IsMatch(MenuKey(x),@"^EF-[A-Z]{1,3}[0-9]?-[0-9]{2,3}[A-Z]?$"));
+    }
+    static BridgeMenuItem FromWord(Bitmap b,Box cell,OcrText word){
+        string label=MenuKey(word.Text);
+        return word.Confidence>=65&&TourWindow.Allowed(label)?new BridgeMenuItem{Area=cell,Label=label,Fingerprint=Digest(b,cell)}:null;
+    }
+    public static BridgeMenuItem ReadCell(Bitmap b,Box box){
+        return FromWord(b,box,Ocr.Read(b,new[]{box},false,3,"eng")[0]);
+    }
     public static List<BridgeMenuItem> MenuItems(Bitmap b,BridgeProfile p){
         var cells=p.Cells();var list=new List<BridgeMenuItem>();
         for(int i=0;i<cells.Count;i+=15){
             var batch=cells.Skip(i).Take(15).ToList();
-            var words=Ocr.Read(b,batch);
+            var words=Ocr.Read(b,batch,false,3,"eng");
             for(int n=0;n<batch.Count;n++){
-                string label=Logic.Normalize(words[n].Text);
-                if(words[n].Confidence<65||!TourWindow.Allowed(label))continue;
-                list.Add(new BridgeMenuItem{Area=batch[n],Label=label,Fingerprint=Digest(b,batch[n])});
+                var item=FromWord(b,batch[n],words[n]);
+                // Grey current row and orange navigation rows are easier to read individually.
+                if(item==null)item=ReadCell(b,batch[n]);
+                if(item!=null)list.Add(item);
             }
         }
         return list;
     }
     public static BridgeMenuItem Unique(List<BridgeMenuItem> items,string target){
-        var matches=items.Where(i=>i.Label==Logic.Normalize(target)).ToList();
+        var matches=items.Where(i=>i.Label==MenuKey(target)).ToList();
         if(matches.Count!=1)throw new IOException(target+" menüde tek ve güvenilir bir kayıt olarak okunamadı.");
         return matches[0];
     }
-    public static string Current(Bitmap b,BridgeProfile p){
+    static OcrText TitleRead(Bitmap b,BridgeProfile p){
         if(b.Width!=p.Template.Width||b.Height!=p.Template.Height)throw new IOException("Tarayıcı alanı boyutu değişti. Şablonu aynı boyutta kullanın.");
-        var a=Ocr.Read(b,new[]{p.Template.Anchor})[0];string key=Logic.Normalize(a.Text);
-        if(a.Confidence<65||!p.Targets.Any(t=>Logic.Normalize(t.Heading)==key))throw new IOException("Geçerli ekipman başlığı doğrulanamadı. İlk olarak kayıtlı ekipmanlardan birini açın.");
-        return key;
+        return Ocr.Read(b,new[]{p.Template.Anchor},false,3,"eng")[0];
+    }
+    public static string Current(Bitmap b,BridgeProfile p){
+        var a=TitleRead(b,p);
+        var candidates=p.Targets.Where(t=>HeadingMatches(a.Text,t.Heading)).ToList();
+        if(a.Confidence<65||candidates.Count!=1)throw new IOException("Geçerli ekipman başlığı doğrulanamadı. İlk olarak kayıtlı ekipmanlardan birini açın. Okunan başlık: "+a.Text);
+        return Logic.Normalize(candidates[0].Heading);
     }
     public static string Digest(Bitmap b,Box area){
         if(area==null||!area.Inside(b))throw new IOException("Alan görüntüye sığmıyor.");
@@ -83,8 +110,13 @@ internal static class BridgeLogic {
         }
     }
     public static Page CreatePage(Bitmap b,BridgeProfile profile,BridgeTarget target){
-        var p=Store.Copy(profile.Template);p.Name=profile.Name+" / "+target.Menu;p.AnchorText=target.Heading;
-        if(!Sweep.AnchorMatches(b,p))throw new IOException(target.Menu+" başlığı okunamadı.");
+        var p=Store.Copy(profile.Template);p.Name=profile.Name+" / "+target.Menu;var title=TitleRead(b,profile);
+        if(title.Confidence<65||!HeadingMatches(title.Text,target.Heading))throw new IOException(target.Menu+" başlığı okunamadı: "+title.Text);
+        // Sweep.Evaluate checks the whole OCR heading, including companion equipment. Use
+        // the same multilingual engine as Sweep to retain exact snapshot verification.
+        var complete=Ocr.Read(b,new[]{p.Anchor})[0];
+        if(complete.Confidence<60||!HeadingMatches(complete.Text,target.Heading))throw new IOException("Tam ekipman başlığı doğrulanamadı.");
+        p.AnchorText=complete.Text;
         if(profile.HeaterBody!=null)p.Rules.AddRange(HeaterTable.Build(b,profile.HeaterBody,profile.HeaterRows,profile.HeaterThreshold));
         foreach(var r in p.Rules){
             string type=r.CodeArea!=null?r.ExpectedCode+"|"+r.Kind:r.Id;
@@ -108,6 +140,7 @@ internal sealed class BridgeSession {
     [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr h);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
     readonly IntPtr form,browser;readonly CancellationToken token;
+    readonly Dictionary<string,Box> menuLocations=new Dictionary<string,Box>();
     public BridgeSession(IntPtr f,IntPtr b,CancellationToken c){form=f;browser=b;token=c;}
     public void Wait(int ms){if(token.WaitHandle.WaitOne(ms))throw new OperationCanceledException("Tur durduruldu.");}
     void Guard(){
@@ -145,7 +178,18 @@ internal sealed class BridgeSession {
         using(var img=Frame()){
             current=BridgeLogic.Current(img,profile);
             if(current==Logic.Normalize(target.Heading))return;
-            chosen=BridgeLogic.Unique(BridgeLogic.MenuItems(img,profile),target.Menu);
+            string targetKey=BridgeLogic.MenuKey(target.Menu);Box saved;
+            chosen=null;
+            if(menuLocations.TryGetValue(targetKey,out saved)){
+                var actual=BridgeLogic.ReadCell(img,saved);
+                if(actual!=null&&actual.Label==targetKey)chosen=actual;
+            }
+            if(chosen==null){
+                var visible=BridgeLogic.MenuItems(img,profile);
+                menuLocations.Clear();
+                foreach(var group in visible.GroupBy(i=>i.Label).Where(g=>g.Count()==1))menuLocations[group.Key]=group.First().Area;
+                chosen=BridgeLogic.Unique(visible,target.Menu);
+            }
             titleImage=BridgeLogic.Digest(img,profile.Template.Anchor);
         }
         var b=Bounds(browser);var point=new Point(b.X+chosen.Area.X+chosen.Area.W/2,b.Y+chosen.Area.Y+chosen.Area.H/2);
@@ -159,7 +203,7 @@ internal sealed class BridgeSession {
         if(!PostMessage(child,0x201,new IntPtr(1),xy)||!PostMessage(child,0x202,IntPtr.Zero,xy))throw new IOException("Java menü tıklaması başarısız.");
     }
     public TourReport Run(BridgeProfile profile,Memory memory,int delay,Action<string> progress){
-        profile.Validate();var report=new TourReport{Total=profile.Targets.Count};int n=0;
+        profile.Validate();menuLocations.Clear();var report=new TourReport{Total=profile.Targets.Count};int n=0;
         try{
             for(;n<profile.Targets.Count;n++){
                 var t=profile.Targets[n];progress((n+1)+"/"+profile.Targets.Count+" • "+t.Menu);
