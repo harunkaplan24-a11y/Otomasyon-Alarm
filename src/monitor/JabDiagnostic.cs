@@ -58,6 +58,7 @@ internal interface IJabRead {
     long Child(int vm,long context,int i);
     void Release(int vm,long context);
     string LabelText(int vm,long context,JabInfo info);
+    string CurrentValue(int vm,long context,JabInfo info);
 }
 internal sealed class JabNative:IJabRead {
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr LoadLibraryEx(string path,IntPtr file,uint flags);
@@ -70,7 +71,8 @@ internal sealed class JabNative:IJabRead {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void Drop(int vm,long context);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int TextDetails(int vm,long context,out JabTextInfo info,int x,int y);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] delegate int TextRange(int vm,long context,int start,int end,[Out] StringBuilder value,short length);
-    readonly IntPtr module;readonly IsJava isJava;readonly Root root;readonly Read read;readonly GetChild child;readonly Drop release;readonly TextDetails details;readonly TextRange range;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] delegate int ReadValue(int vm,long context,[Out] StringBuilder value,short length);
+    readonly IntPtr module;readonly IsJava isJava;readonly Root root;readonly Read read;readonly GetChild child;readonly Drop release;readonly TextDetails details;readonly TextRange range;readonly ReadValue value;
     internal readonly string Dll;
     static IEnumerable<string> Candidates(){
         // Only known installation directories; never load a DLL from the working directory or a user URL.
@@ -102,9 +104,9 @@ internal sealed class JabNative:IJabRead {
         if(module==IntPtr.Zero)throw new IOException("WindowsAccessBridge-32.dll bulunamadı veya yüklenemedi. Kurulum ve ayarlar değiştirilmedi.");
         log.AppendLine("DLL yüklendi: "+Dll);
         isJava=Bind<IsJava>("isJavaWindow");root=Bind<Root>("getAccessibleContextFromHWND");read=Bind<Read>("getAccessibleContextInfo");child=Bind<GetChild>("getAccessibleChildFromContext");release=Bind<Drop>("releaseJavaObject");
-        details=Bind<TextDetails>("getAccessibleTextInfo",true);range=Bind<TextRange>("getAccessibleTextRange",true);
+        details=Bind<TextDetails>("getAccessibleTextInfo",true);range=Bind<TextRange>("getAccessibleTextRange",true);value=Bind<ReadValue>("getCurrentAccessibleValueFromContext",true);
         Bind<Run>("Windows_run")();
-        log.AppendLine("JAB okuma işlevleri bağlandı. Metin API: "+(details!=null&&range!=null?"var":"yok"));
+        log.AppendLine("JAB okuma işlevleri bağlandı. Metin API: "+(details!=null&&range!=null?"var":"yok")+" | Değer okuma API: "+(value!=null?"var":"yok"));
         // JAB uses Windows messages for its handshake. Pump only this isolated worker.
         Pump(1800);
     }
@@ -119,10 +121,19 @@ internal sealed class JabNative:IJabRead {
         JabTextInfo t;if(details(vm,c,out t,i.X,i.Y)==0||t.Count<=0)return "";
         var b=new StringBuilder(257);return range(vm,c,0,Math.Min(255,t.Count)-1,b,(short)b.Capacity)!=0?b.ToString():"";
     }
+    public string CurrentValue(int vm,long c,JabInfo i){
+        // accessibleInterfaces bit 0 is AccessibleValue. Getter only; never bind a setter.
+        if((i.Interfaces&1)==0||value==null)return "";
+        var b=new StringBuilder(257);return value(vm,c,b,(short)b.Capacity)!=0?b.ToString():"";
+    }
 }
 internal sealed class JabSample {
     internal int Candidates,JavaWindows,Roots,Nodes,Labels,TextLabels,EquipmentHints,StatusHints,Errors,Excluded;
-    internal int JavaChildren;
+    internal int JavaChildren,NamedNodes,TextCapable,TextRead,ValueCapable,ValueRead,NumericValues;
+    internal int ButtonNodes,NamedButtons,ButtonActions,ButtonTexts,MenuButtons,CodeButtons,CommandButtons,OtherButtons;
+    internal int OtherEquipmentHints,OtherStatusHints;
+    internal readonly HashSet<string> MenuNames=new HashSet<string>(),MenuButtonNames=new HashSet<string>();
+    internal readonly List<string> ButtonDetails=new List<string>(),RootDetails=new List<string>();
     internal bool Limited,BeforeBackground,AfterBackground;
     internal bool Background{get{return BeforeBackground&&AfterBackground;}}
     internal bool Readable{get{return Roots>0&&Nodes>0&&(Labels>0||TextLabels>0);}}
@@ -132,42 +143,105 @@ internal sealed class JabSample {
         return "OKUMA "+index+" | "+(Background?"Başlangıç ve bitişte hedef arka plandaydı":"Hedef ön plan / konum değişti")+"\r\n"+
         "Aday: "+Candidates+" | Java alt pencere: "+JavaChildren+" | isJavaWindow: "+JavaWindows+" | Kök: "+Roots+" | Düğüm: "+Nodes+" | Hata: "+Errors+" | Atlanan alan: "+Excluded+"\r\n"+
         "Adı/açıklaması olan güvenli etiket: "+Labels+" | JAB metni olan etiket: "+TextLabels+" | Ekipman ipucu: "+EquipmentHints+" | Durum ipucu: "+StatusHints+"\r\n"+
-        "Roller: "+String.Join(", ",Roles.OrderBy(x=>x.Key).Select(x=>x.Key+"="+x.Value))+"\r\n"+(Limited?"KISMİ: düğüm/süre/derinlik sınırı.\r\n":"");
+        "Roller: "+String.Join(", ",Roles.OrderBy(x=>x.Key).Select(x=>x.Key+"="+x.Value))+"\r\n"+
+        "Tüm güvenli düğümlerde ad/açıklama: "+NamedNodes+" | Metin arayüzü: "+TextCapable+" | Okunan metin: "+TextRead+" | Değer arayüzü: "+ValueCapable+" | Okunan değer: "+ValueRead+" | Sayısal: "+NumericValues+"\r\n"+
+        "Düğmeler: "+ButtonNodes+" | Adı/açıklaması olan: "+NamedButtons+" | Eylem arayüzü bayrağı: "+ButtonActions+" | Metni okunan: "+ButtonTexts+"\r\n"+
+        "Menü adına benzeyen: "+MenuButtons+" | Ekipman koduna benzeyen: "+CodeButtons+" | Komut/generic düğme: "+CommandButtons+" | Diğer: "+OtherButtons+"\r\n"+
+        "Tanınan sabit menü adları (tüm düğümler): "+(MenuNames.Count==0?"yok":String.Join(", ",MenuNames.OrderBy(x=>x)))+"\r\n"+
+        "Tanınan sabit menü adları (butonlar): "+(MenuButtonNames.Count==0?"yok":String.Join(", ",MenuButtonNames.OrderBy(x=>x)))+"\r\n"+
+        "Etiket dışı metindeki ekipman/durum ipuçları: "+OtherEquipmentHints+"/"+OtherStatusHints+" (aktif alarm kanıtı değildir)\r\n"+
+        (RootDetails.Count>0?String.Join("\r\n",RootDetails)+"\r\n":"")+
+        (ButtonDetails.Count>0?String.Join("\r\n",ButtonDetails)+"\r\n":"")+
+        (Limited?"KISMİ: düğüm/süre/derinlik sınırı.\r\n":"");
     }
 }
 internal static class JabReadOnly {
     static readonly Regex sensitive=new Regex(@"password|passwd|credential|login|log.in|sign.in|user.name|parola|şifre|sifre|kullanıcı.adı|oturum|editable",RegexOptions.IgnoreCase);
     static readonly string[] labelRoles={"label","static text","text","paragraph","heading","table cell"};
-    static readonly string[] knownRoles={"frame","window","panel","root pane","layered pane","canvas","label","static text","text","paragraph","heading","table","table cell","push button","button","list","list item","scroll pane","unknown"};
-    internal static void Walk(IJabRead api,int vm,long context,int depth,JabSample s,Stopwatch time){
+    static readonly string[] buttonRoles={"push button","button","toggle button","radio button","check box","menu item","check box menu item","radio button menu item","hyperlink","link","page tab"};
+    static readonly string[] knownRoles={"frame","window","panel","root pane","layered pane","canvas","label","static text","text","paragraph","heading","table","table cell","list","list item","scroll pane","scroll bar","viewport","filler","dialog","internal frame","menu","menu bar","page tab list","separator","progress bar","slider","split pane","tool bar","unknown"};
+    static readonly string[] knownMenus={"ANA SAYFA","KLIMA SANTRALLERI","FANLAR","FCU","AMELIYATHANELER","VAV","ISITMA SISTEMI","SOGUTMA SISTEMI","DIGER SISTEMLER","TRIJEN SISTEMI","ELEKTRIKLI ISITICILAR","EGZOZ FANLARI","SOGUTMA KULELERI","JET SOGUTMA CHILLER"};
+    static readonly string[] genericCommands={"OK","CANCEL","CLOSE","OPEN","YES","NO","BACK","NEXT","PREVIOUS","FORWARD","UP","DOWN","LEFT","RIGHT","SCROLL UP","SCROLL DOWN","SCROLL LEFT","SCROLL RIGHT","INCREASE","DECREASE","MINIMIZE","MAXIMIZE","RESTORE","HELP","LOG OUT","LOGOUT","TAMAM","IPTAL","KAPAT","AC","EVET","HAYIR","GERI","ILERI","YARDIM"};
+    static string CleanKey(string text){try{return Logic.Normalize(text).Replace("’","'");}catch(ArgumentException){return "";}}
+    // Exact, known public category labels only. Never use OCR fuzzy aliases here.
+    static string MenuName(string text){
+        string k=CleanKey(text);if(k=="VAV'LER"||k=="VAVLER")k="VAV";
+        if(k=="ELK ISITICILAR"||k=="ELK. ISITICILAR")k="ELEKTRIKLI ISITICILAR";
+        return knownMenus.Contains(k)?k:"";
+    }
+    static bool CodeName(string text){
+        return Regex.IsMatch(CleanKey(text),@"^(KS|EF|FCU|VAV|ELK|EH|EI)-[A-Z0-9]{1,5}(?:-[A-Z0-9]{1,5}){1,3}$")&&!CommandName(text);
+    }
+    static bool CommandName(string text){
+        string k=CleanKey(text);return genericCommands.Contains(k)||Regex.IsMatch(k,@"\b(RESET|START|STOP|ON|OFF|SET|ACKNOWLEDGE|ONAYLA|BASLAT|DURDUR|KUMANDA|COMMAND)\b");
+    }
+    static bool Equipment(string text){return Regex.IsMatch(CleanKey(text),@"\b(KS|EF|FCU|VAV|ELK|CH|KZ)-[A-Z0-9-]+\b|\b(KAZAN|CHILLER|ISITICI|DEPOSU|SANTRAL)\b");}
+    static bool Status(string text){return Regex.IsMatch(CleanKey(text),@"\b(NORMAL|ARIZA|ALARM|DONMA|TIMEOUT|DEVREDE|STOP|START)\b");}
+    internal static void Walk(IJabRead api,int vm,long context,int depth,JabSample s,Stopwatch time,string path="1"){
         if(s.Nodes>=140||depth>12||time.ElapsedMilliseconds>=10000){s.Limited=true;return;}
         JabInfo i;if(!api.Info(vm,context,out i)){s.Errors++;return;}
         s.Nodes++;
         string role=(i.RoleEn??"").ToLowerInvariant().Trim();
         if(role.Contains("password")||role=="text field"||role=="combo box"||role=="editable text"||sensitive.IsMatch((i.StatesEn??"")+" "+(i.Name??"")+" "+(i.Description??""))){s.Excluded++;return;}
-        string safe=knownRoles.Contains(role)?role:"other";int count;s.Roles.TryGetValue(safe,out count);s.Roles[safe]=count+1;
-        if(labelRoles.Contains(role)){
-            string data=(i.Name??"")+" "+(i.Description??"");
-            if(!String.IsNullOrWhiteSpace(data))s.Labels++;
-            string t=api.LabelText(vm,context,i);
-            if(!String.IsNullOrWhiteSpace(t)&&!sensitive.IsMatch(t)){s.TextLabels++;data+=" "+t;}
-            // Only counts are reported: no names, raw text, values, device codes, URLs or passwords.
-            if(Regex.IsMatch(data,@"\b(KS|EF|FCU|VAV|ELK|CH|KZ)-[A-Z0-9-]+\b|\b(KAZAN|CHILLER|ISITICI|DEPOSU|SANTRAL)\b",RegexOptions.IgnoreCase))s.EquipmentHints++;
-            if(Regex.IsMatch(data,@"\b(NORMAL|ARIZA|ALARM|DONMA|TIMEOUT|DEVREDE|STOP|START)\b|\bARIZA\s+YOK\b",RegexOptions.IgnoreCase))s.StatusHints++;
+        bool button=buttonRoles.Contains(role),label=labelRoles.Contains(role),named=!String.IsNullOrWhiteSpace(i.Name)||!String.IsNullOrWhiteSpace(i.Description);
+        string safe=knownRoles.Contains(role)||button?role:"other";int count;s.Roles.TryGetValue(safe,out count);s.Roles[safe]=count+1;
+        if(named)s.NamedNodes++;
+        if(i.Text!=0)s.TextCapable++;
+        if((i.Interfaces&1)!=0)s.ValueCapable++;
+        // Read accessible text for non-sensitive nodes that advertise the interface, including buttons.
+        // No raw strings or numeric values are logged.
+        string t=i.Text!=0?api.LabelText(vm,context,i):"";
+        if(sensitive.IsMatch(t??""))t="";
+        bool textRead=!String.IsNullOrWhiteSpace(t);if(textRead)s.TextRead++;
+        string v=(i.Interfaces&1)!=0?api.CurrentValue(vm,context,i):"";
+        if(!String.IsNullOrWhiteSpace(v)&&!sensitive.IsMatch(v)){
+            s.ValueRead++;decimal number;if(Logic.TryNumber(v,out number))s.NumericValues++;
+        }
+        var parts=new[]{i.Name??"",i.Description??"",t??""};
+        var menus=parts.Select(MenuName).Where(x=>x!="").Distinct().ToList();
+        foreach(var m in menus)s.MenuNames.Add(m);
+        string data=String.Join(" ",parts);
+        if(label){
+            if(named)s.Labels++;if(textRead)s.TextLabels++;
+            if(Equipment(data))s.EquipmentHints++;if(Status(data))s.StatusHints++;
+        }else{
+            if(Equipment(data))s.OtherEquipmentHints++;if(Status(data))s.OtherStatusHints++;
+        }
+        if(button){
+            s.ButtonNodes++;if(named)s.NamedButtons++;if(textRead)s.ButtonTexts++;
+            bool action=i.Action!=0||(i.Interfaces&2)!=0;
+            if(action)s.ButtonActions++;
+            string description;
+            if(parts.Any(CommandName)){
+                s.CommandButtons++;var known=parts.Select(CleanKey).Where(x=>genericCommands.Contains(x)).Distinct().ToList();
+                description="komut/genel kontrol (çalıştırılmadı)"+(known.Count>0?" ["+String.Join(", ",known)+"]":"");
+            }
+            else if(menus.Count==1){s.MenuButtons++;s.MenuButtonNames.Add(menus[0]);description="sabit menü adı: "+menus[0];}
+            else if(menus.Count>1){s.OtherButtons++;description="çelişen menü adları";}
+            else if(parts.Any(CodeName)){s.CodeButtons++;description="ekipman kodu biçimi (kod gizlendi)";}
+            else{s.OtherButtons++;description=named||textRead?"tanımlı olmayan ad (gizlendi)":"adsız";}
+            if(s.ButtonDetails.Count<35)s.ButtonDetails.Add("Buton "+path+" | "+safe+" | "+description+" | eylem bayrağı: "+(action?"var":"yok")+
+                " | etkin bayrağı: "+(Regex.IsMatch(i.StatesEn??"",@"\benabled\b",RegexOptions.IgnoreCase)?"var":"yok")+" | konum/boyut: "+i.X+","+i.Y+" / "+i.Width+"x"+i.Height);
         }
         int n=Math.Min(Math.Max(0,i.Children),140);if(i.Children>n)s.Limited=true;
         for(int j=0;j<n;j++){
             if(s.Nodes>=140||time.ElapsedMilliseconds>=10000){s.Limited=true;break;}
             long c=api.Child(vm,context,j);if(c==0){s.Errors++;continue;}
-            try{Walk(api,vm,c,depth+1,s,time);}finally{api.Release(vm,c);}
+            try{Walk(api,vm,c,depth+1,s,time,path+"."+j);}finally{api.Release(vm,c);}
         }
     }
     internal static string Conclusion(JabSample a,JabSample b){
         if(a.Roots==0&&b.Roots==0)return "Java erişilebilirlik kökü bulunamadı. DLL bağlantısı, applet erişilebilirliği anlamına gelmez.";
-        if(!a.Readable||!b.Readable)return "Kök veya düğüm bulundu ancak iki okumada kullanılabilir etiket doğrulanmadı.";
-        if(!a.Background||!b.Background)return "İki etiket okuması alındı; arka plan koşulu iki örnekte doğrulanmadı.";
-        if(!a.Hints||!b.Hints)return "İki arka plan etiket okuması alındı; ekipman/durum içeriği doğrulanmadı.";
-        return "İki arka plan örneğinde ekipman ve durum ipuçları bulundu. Canlı değer güncelliği, eşleşmesi, bütün sayfalar ve otomatik gezinme doğrulanmadı.";
+        if(a.Roots==0||b.Roots==0||a.Nodes==0||b.Nodes==0)return "İki okumada erişilebilirlik ağacı doğrulanmadı.";
+        string prefix=a.Background&&b.Background?"İki örnekte arka planda Java ağacı okundu. ":"Java ağacı okundu; arka plan koşulu iki örnekte doğrulanmadı. ";
+        var common=a.MenuButtonNames.Intersect(b.MenuButtonNames).OrderBy(x=>x).ToList();
+        if(common.Count>0)prefix+="İki okumada aynı sabit menü adları: "+String.Join(", ",common)+". ";
+        else if(a.NamedButtons>0&&b.NamedButtons>0)prefix+="Düğme adları/açıklamaları var; ortak bilinen menü adı doğrulanmadı. ";
+        else if(a.ButtonNodes>0&&b.ButtonNodes>0)prefix+="Düğme düğümleri var; adları iki okumada doğrulanmadı. ";
+        if(a.Readable&&b.Readable&&a.Hints&&b.Hints)prefix+="Etiketlerde ekipman ve durum ipuçları var. ";
+        else if(a.NumericValues>0&&b.NumericValues>0)prefix+="Sayısal değer arayüzü okundu; hangi ekipmana ait olduğu doğrulanmadı. ";
+        else prefix+="Kullanılabilir ekipman durum etiketi iki okumada doğrulanmadı. ";
+        return prefix+"Hiçbir eylem çağrılmadı. Canlı değer güncelliği, eşleşmesi, bütün sayfalar ve otomatik gezinme doğrulanmadı.";
     }
     static JabSample Sample(JabNative api,IntPtr target,uint pid){
         if(!JabWin.Eligible(target)||JabWin.Pid(target)!=pid)throw new IOException("Seçilen pencere değişti veya kapandı.");
@@ -187,14 +261,19 @@ internal static class JabReadOnly {
             // Direct context query as well: embedded AWT children may not pass isJavaWindow.
             int vm;long c;if(!api.GetRoot(h,out vm,out c))continue;
             s.Roots++;
-            try{Walk(api,vm,c,0,s,time);}finally{api.Release(vm,c);}
+            int before=s.Nodes,buttonBefore=s.ButtonNodes,labelBefore=s.Labels;
+            string rootClass=h==target?"seçilen hedef":JabWin.Class(h);
+            // Log only class identity, known safe menu labels and aggregate metadata; no VM cookies.
+            if(rootClass!="seçilen hedef"&&!Regex.IsMatch(rootClass,@"^SunAwt[A-Za-z0-9_]{0,40}$"))rootClass="Java alt pencere";
+            try{Walk(api,vm,c,0,s,time,s.Roots.ToString(CultureInfo.InvariantCulture));}finally{api.Release(vm,c);}
+            s.RootDetails.Add("Kök "+s.Roots+" | "+rootClass+" | "+(s.Nodes-before)+" düğüm | "+(s.ButtonNodes-buttonBefore)+" buton | "+(s.Labels-labelBefore)+" adlandırılmış etiket");
             Application.DoEvents();
         }
         if(!JabWin.Eligible(target)||JabWin.Pid(target)!=pid)throw new IOException("Okuma sırasında hedef pencere değişti.");
         s.AfterBackground=JabWin.Background(target);return s;
     }
     internal static int Worker(IntPtr target,uint pid,string output){
-        var log=new StringBuilder();log.AppendLine("OTOMASYON ALARM 0.8.3 — Java Access Bridge salt okunur tanılama");
+        var log=new StringBuilder();log.AppendLine("OTOMASYON ALARM 0.8.4 — Java Access Bridge salt okunur tanılama");
         log.AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+" | x86 istemci | Windows "+(Environment.Is64BitOperatingSystem?"x64":"x86"));
         log.AppendLine("Yalnız seçilen pencere ve Java çocukları. Alarm, gezinme, fare ve ayar değişikliği yok.");
         try{
@@ -206,7 +285,8 @@ internal static class JabReadOnly {
             JabSample b=Sample(api,target,pid);log.AppendLine(b.Report(2));
             log.AppendLine("SONUÇ: "+Conclusion(a,b));
             log.AppendLine("Aynı Java ağacı farklı HWND üzerinden tekrar görünebilir; sayılar benzersiz ekipman toplamı değildir.");
-            log.AppendLine("Ham etiketler, değerler, URL ve kullanıcı bilgileri rapora yazılmaz. Alarm izleme etkin değildir.");
+            log.AppendLine("Ham etiketler, değerler, URL, ekipman kodu ve kullanıcı bilgileri rapora yazılmaz. Sadece önceden bilinen sabit menü adları gösterilir.");
+            log.AppendLine("Eylem bayrağı sadece erişilebilirlik meta verisidir; tıklama/yazma yeteneği test edilmedi. Alarm izleme etkin değildir.");
             File.WriteAllText(output,log.ToString());return 0;
         }catch(Exception ex){log.AppendLine("TANILAMA TAMAMLANAMADI: "+ex.GetType().Name+(ex is IOException?" — "+ex.Message:""));try{File.WriteAllText(output,log.ToString());}catch{}return 1;}
     }
@@ -265,11 +345,25 @@ internal static class JabTests {
     sealed class Fake:IJabRead {
         internal int Releases,TextCalls;
         public bool Info(int vm,long c,out JabInfo i){
-            i=new JabInfo{RoleEn=c==1?"panel":c==3?"password text":"label",Name=c==2?"KS-MH-01 ARIZA":c==3?"secret-password":null,Children=c==1?2:0,Text=1};return true;
+            i=new JabInfo{RoleEn=c==1?"panel":c==3?"password text":"label",Name=c==2?"KS-MH-01 ARIZA":c==3?"secret-password":null,Children=c==1?2:0,Text=c==2||c==3?1:0};return true;
         }
         public long Child(int vm,long c,int idx){return idx+2;}
         public void Release(int vm,long c){Releases++;}
         public string LabelText(int vm,long c,JabInfo info){TextCalls++;return "NORMAL";}
+        public string CurrentValue(int vm,long c,JabInfo info){return "";}
+    }
+    sealed class ButtonFake:IJabRead {
+        internal int Releases,TextCalls,ValueCalls;
+        public bool Info(int vm,long c,out JabInfo i){
+            i=new JabInfo{RoleEn=c==1?"panel":c==7?"password text":c==6?"canvas":"push button",Children=c==1?6:0,
+                Name=c==2?"Klima Santralleri":c==3?"KS-MH-12":c==4?"ASP RESET":c==5?"PRIVATE-UNLISTED-BUTTON":c==7?"user password":null,
+                Action=c>=2&&c<=5?1:0,Text=c==6||c==7?1:0,Interfaces=c==6?1:0,Width=100,Height=30};
+            return true;
+        }
+        public long Child(int vm,long c,int idx){return idx+2;}
+        public void Release(int vm,long c){Releases++;}
+        public string LabelText(int vm,long c,JabInfo info){TextCalls++;return "ARIZA";}
+        public string CurrentValue(int vm,long c,JabInfo info){ValueCalls++;return "27.35";}
     }
     internal static int Run(){
         string path=Environment.GetEnvironmentVariable("OA_JAB_LOG");
@@ -279,7 +373,14 @@ internal static class JabTests {
             JabReadOnly.Walk(f,1,1,0,a,Stopwatch.StartNew());
             if(a.Nodes!=3||a.Excluded!=1||a.Labels!=1||a.EquipmentHints!=1||a.StatusHints!=1||f.Releases!=2||f.TextCalls!=1||a.Report(1).Contains("KS-MH-01")||a.Report(1).Contains("secret"))throw new Exception("Traversal/privacy/refcount");
             var b=new JabSample();if(!JabReadOnly.Conclusion(b,b).Contains("bulunamadı")||!JabReadOnly.Conclusion(a,b).Contains("doğrulanmadı")||!JabReadOnly.Conclusion(a,a).Contains("güncelliği"))throw new Exception("Conclusions");
-            if(!String.IsNullOrEmpty(path))File.WriteAllText(path,"JAB ABI size, mock read-only traversal, release, password exclusion, aggregate-only reports and no false success tested; no live JAB/app­let connection.");
+            var x=new JabSample{Roots=1,BeforeBackground=true,AfterBackground=true};var bf=new ButtonFake();
+            JabReadOnly.Walk(bf,1,1,0,x,Stopwatch.StartNew());
+            string report=x.Report(1),conclusion=JabReadOnly.Conclusion(x,x);
+            if(x.Nodes!=7||x.ButtonNodes!=4||x.NamedButtons!=4||x.ButtonActions!=4||x.MenuButtons!=1||x.CodeButtons!=1||x.CommandButtons!=1||x.OtherButtons!=1||
+                x.Labels!=0||x.TextRead!=1||x.NumericValues!=1||x.OtherStatusHints<1||x.Excluded!=1||bf.Releases!=6||bf.TextCalls!=1||bf.ValueCalls!=1)throw new Exception("Button metadata, value count, scope or release");
+            if(!report.Contains("KLIMA SANTRALLERI")||report.Contains("KS-MH-12")||report.Contains("ASP RESET")||report.Contains("PRIVATE-UNLISTED")||report.Contains("27.35")||report.Contains("user password"))throw new Exception("Report privacy");
+            if(!conclusion.Contains("KLIMA SANTRALLERI")||!conclusion.Contains("otomatik gezinme doğrulanmadı")||!conclusion.Contains("Hiçbir eylem çağrılmadı"))throw new Exception("Menu conclusion");
+            if(!String.IsNullOrEmpty(path))File.WriteAllText(path,"JAB ABI size, read-only mock traversal, reference release, button and menu metadata, numeric getter counts, password exclusion, report privacy and no false success passed. No live JAB/applet connection.");
             return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(path))File.WriteAllText(path,e.ToString());return 1;}
     }

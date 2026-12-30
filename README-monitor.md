@@ -1,3 +1,11 @@
+# Otomasyon Alarm 0.8.4 — Java düğme ve değer tanılaması (salt okunur)
+
+0.8.3 tanılamasında gerçek Explorer köprüsünde Java kökleri okunmuş ancak etiket bulunmamıştır. 0.8.4 artık etiket dışında güvenli düğüm adlarını, açıklamalarını, mevcut erişilebilir metin ve değer arayüzlerinin salt okunur sonuçlarını da sayar. Düğme eylem bayrağı yalnızca metadata olarak gösterilir. Hiçbir Java eylemi çağrılmaz, hiçbir fare/odak/gezinme/ayar değişikliği yapılmaz.
+
+- İki örnek için kök pencere sınıfı, düğüm ve etiket sayısı, buton konum/boyut bilgisi, ad ve eylem bayrağı, sayısal değer okuma sayısı raporlanır. Yalnız önceden bilinen sabit kategori adları (ör. KLIMA SANTRALLERI) yazılır; ekipman kodu, tanınmayan adlar, ham değerler ve özel bilgiler rapora dahil edilmez. Ekipman ve durum sözcükleri kontrol düğmesinde görülürse ayrı ipucu sayılır, canlı alarm olarak değerlendirilmez.
+- İki örnekte aynı menü adı bulunsa bile tıklamanın çalıştığı, canlı değerlerin güncel/eşleşmiş olduğu veya tüm sayfaların kapsandığı anlamına gelmez. Aynı kökler tekrar görünebilir. Testin süresi, hedef sınırı ve işleyişi 0.8.3 ile aynıdır.
+- **Otomatik keşif • Explorer > Java uyumluluk testi**: önce açık ekipman şemasını seçin, [Bu Explorer köprüsü] hedefinde iki okumayı başlatın. Metni Kopyala ile paylaşın. Önceki OCR, alarm, hafıza, zaman planı ve XLSX işlevleri değişmedi. Windows CI sentetik düğme/metin/değer, gizlilik ve geçersiz hedef kontrolünü çalıştırır; canlı trend tanılamasının yerine geçmez.
+
 # Otomasyon Alarm 0.8.3 — Salt okunur Java Access Bridge tanılaması
 
 Ana ekran veya Otomatik keşif • Explorer içindeki **Java uyumluluk testi** düğmesini açın. Mevcut açık IE/Java şemasını seçin; Explorer köprüsünden açarsanız kendi köprünüz varsayılan seçilir. Giriş ekranında değil, açık ekipman şemasında olduğunuzu onaylayıp **İki okumayı başlat** deyin. Başka uygulamalarla çalışabilirsiniz. Bu yalnız tanılamadır; otomatik tıklama veya alarm izlemesi başlatmaz. Otomatik keşif ile eşzamanlı çalıştırılmaz.
