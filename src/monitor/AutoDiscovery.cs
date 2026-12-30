@@ -128,8 +128,9 @@ internal static class AutoVision {
     // If sparse OCR missed the light-blue root bar, isolate its colored buttons
     // from the background and OCR each independently. Never invent button names.
     static void BlueBar(Bitmap b,AutoScreen s,CancellationToken token){
-        if(MenuReady(s))return;
-        var best=new List<Rectangle>();int bestY=0;
+        // A partly recognized bar is not enough: retry all visible blue buttons.
+        if(s.Links.Where(x=>x.Top&&x.Blue&&Category(x.Key)).Select(x=>x.Key).Distinct().Count()>=9)return;
+        var best=new List<Rectangle>();int bestY=0,bestWidth=0;
         for(int y=3;y<Math.Min(b.Height/3,330);y+=2){
             var runs=new List<Rectangle>();int start=-1;
             for(int x=0;x<=b.Width;x++){
@@ -141,17 +142,31 @@ internal static class AutoVision {
                     start=-1;
                 }
             }
-            if(runs.Count>=3&&runs.Count>best.Count&&runs.Count<=18){best=runs;bestY=y;}
+            int coverage=runs.Sum(x=>x.Width);
+            if(runs.Count>=3&&runs.Count<=18&&(coverage>bestWidth||(coverage==bestWidth&&runs.Count>best.Count))){
+                best=runs;bestY=y;bestWidth=coverage;
+            }
         }
         if(best.Count<3)return;
         var found=new List<KeyValuePair<string,Box>>();
         foreach(var r in best){
-            token.ThrowIfCancellationRequested();int px=Math.Min(b.Width-1,r.X+Math.Max(3,r.Width/10)),t=bestY,bot=bestY;
-            while(t>0&&Blue(b.GetPixel(px,t-1))&&bestY-t<65)t--;
-            while(bot+1<b.Height&&Blue(b.GetPixel(px,bot+1))&&bot-bestY<65)bot++;
+            token.ThrowIfCancellationRequested();int t=bestY,bot=bestY;
+            Func<int,bool> fill=y=>{
+                int yes=0,n=0;for(int x=r.X+2;x<r.Right-2;x+=3){n++;if(Blue(b.GetPixel(x,y)))yes++;}
+                return n>0&&yes*100/n>=35;
+            };
+            while(t>0&&fill(t-1)&&bestY-t<65)t--;
+            while(bot+1<b.Height&&fill(bot+1)&&bot-bestY<65)bot++;
             if(bot-t<8||bot-t>65)continue;
             var box=new Box{X=r.X+1,Y=t,W=r.Width-2,H=bot-t+1};if(!box.Inside(b))continue;
-            var o=Ocr.Read(b,new[]{box},false,3,"tur+eng")[0];string key=Key(o.Text);
+            // English OCR keeps the Latin navigation names and spacing intact;
+            // Turkish model is an independent retry for accented names.
+            var o=Ocr.Read(b,new[]{box},false,3,"eng")[0];string key=Key(o.Text);
+            if(o.Confidence<65||!(Category(key)||key==Home)){
+                var other=Ocr.Read(b,new[]{box},false,4,"tur+eng")[0];string k2=Key(other.Text);
+                if(other.Confidence>=65&&(Category(k2)||k2==Home)){o=other;key=k2;}
+                else if(key==k2&&o.Confidence>=45&&other.Confidence>=45&&(Category(key)||key==Home))o.Confidence=65;
+            }
             if(o.Confidence>=65&&(Category(key)||key==Home))found.Add(new KeyValuePair<string,Box>(key,box));
         }
         if(found.Where(x=>Category(x.Key)).Select(x=>x.Key).Distinct().Count()<3)return;
