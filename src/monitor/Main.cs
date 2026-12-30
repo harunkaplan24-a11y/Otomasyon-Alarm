@@ -12,7 +12,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("Otomasyon Alarm • Ekran Takip")]
-[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.0.0")]
 namespace AlarmMonitor {
 internal sealed class SettingsForm:Form {
     readonly NumericUpDown interval=new NumericUpDown{Minimum=10,Maximum=300},stale=new NumericUpDown{Minimum=0,Maximum=120};
@@ -59,13 +59,13 @@ internal sealed class MainForm:Form {
     readonly Label title=new Label{AutoSize=true,Font=new Font("Segoe UI",19,FontStyle.Bold)};
     readonly Label status=new Label{AutoSize=true,MaximumSize=new Size(1120,0)};
     readonly ComboBox pageChoice=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=255};
-    readonly Button start,stop,add,edit,copy,remove,settings;
+    readonly Button start,stop,add,edit,copy,remove,settings,tour;
     readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=1000},sound=new System.Windows.Forms.Timer{Interval=4000};
     readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Information,Text="Otomasyon Alarm",Visible=true};
     BackgroundWorker scanning;bool running,exit,storageOK=true,storageFault;int generation;DateTime next,scanStarted;bool scanStalled;
     readonly Queue<string> pendingSounds=new Queue<string>();
     public MainForm(bool auto){
-        Text="Otomasyon Alarm • Doğrudan Şema Takip 0.5";Size=new Size(1200,700);MinimumSize=new Size(780,480);Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
+        Text="Otomasyon Alarm • Doğrudan Şema Takip 0.6";Size=new Size(1200,700);MinimumSize=new Size(780,480);Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
         try{config=Store.Load<Config>(Store.ConfigFile);memory=Store.Load<Memory>(Store.MemoryFile);if(config.Pages==null||memory.Alarms==null)throw new IOException("Ayar veya hafıza biçimi geçersiz.");}
         catch(Exception ex){config=new Config();memory=new Memory();storageOK=false;MessageBox.Show("Ayar/hafıza açılamadı. Kayıtlar ezilmeyecek.\r\n"+ex.Message,"Otomasyon Alarm",MessageBoxButtons.OK,MessageBoxIcon.Error);}
         title.Text="TMS • Doğrudan ekipman şeması izleme";
@@ -76,7 +76,11 @@ internal sealed class MainForm:Form {
         copy=Ui.Button("Sayfayı kopyala",delegate{CopyPage();});
         remove=Ui.Button("Sayfayı kaldır",delegate{RemovePage();});
         settings=Ui.Button("Ayarlar",delegate{EditSettings();});
-        var toolbar=Ui.Buttons(start,stop,Ui.Button("Seçili alarmı onayla",delegate{Acknowledge(false);}),Ui.Button("Tümünü onayla",delegate{Acknowledge(true);}),settings,Ui.Button("Geçmiş",delegate{OpenHistory();}),Ui.Button("Gizle",delegate{HideToTray();}));
+        tour=Ui.Button("Explorer turu",delegate{
+            try{using(var d=new TourForm(Store.Copy(config)))d.ShowDialog(this);}catch(Exception ex){MessageBox.Show(this,ex.Message,"Tur açılamadı");}
+        });
+        tour.BackColor=Color.FromArgb(203,233,248);tour.UseVisualStyleBackColor=false;
+        var toolbar=Ui.Buttons(tour,start,stop,Ui.Button("Seçili alarmı onayla",delegate{Acknowledge(false);}),Ui.Button("Tümünü onayla",delegate{Acknowledge(true);}),settings,Ui.Button("Geçmiş",delegate{OpenHistory();}),Ui.Button("Gizle",delegate{HideToTray();}));
         var profileBar=Ui.Buttons(Ui.Label("Sayfalar"),pageChoice,add,edit,copy,remove); 
         list.Columns.Add("Sayfa",180);list.Columns.Add("Ekipman / izleme",230);list.Columns.Add("Son değer",145);list.Columns.Add("Anlık okuma",155);list.Columns.Add("Alarm hafızası",185);list.Columns.Add("Son geçerli okuma",160);
         var foot=new Label{Dock=DockStyle.Bottom,AutoSize=true,Text="Yardımcı izleme: Ana otomasyon ve personel kontrolleri devam etmeli. Okunamayan sayfa/alan normal değildir.",ForeColor=Color.DarkSlateGray,Padding=new Padding(8)};
@@ -119,7 +123,7 @@ internal sealed class MainForm:Form {
         list.EndUpdate();string mode=storageFault||!storageOK?"HAFIZA HATASI — İZLEME DURDU":running?(scanning!=null?"Taranıyor…":"Arka planda izleniyor"):"İzleme duraklatıldı";
         status.Text=mode+"   |   Sayfa: "+config.Pages.Count+"   |   Aktif: "+alarms+"   |   Onay bekleyen: "+pending+"   |   Okunamayan/bekleyen sayfa: "+unread;
         bool canEdit=!running&&scanning==null&&storageOK&&!storageFault;
-        start.Enabled=canEdit&&config.Pages.Count>0;stop.Enabled=running;add.Enabled=edit.Enabled=copy.Enabled=remove.Enabled=settings.Enabled=canEdit;
+        tour.Enabled=canEdit;start.Enabled=canEdit&&config.Pages.Count>0;stop.Enabled=running;add.Enabled=edit.Enabled=copy.Enabled=remove.Enabled=settings.Enabled=canEdit;
         if(config.Pages.Count==0&&!storageFault&&storageOK)status.Text="İlk adım: Sayfa ekle → ekipman alanlarını seç → OCR ile test et.";
         tray.Text=("Otomasyon Alarm | "+alarms+" aktif | "+unread+" izleme uyarısı").Substring(0,Math.Min(63,("Otomasyon Alarm | "+alarms+" aktif | "+unread+" izleme uyarısı").Length));
     }
@@ -265,6 +269,7 @@ internal static class Program {
         if(args.Length==4&&args[0]=="--capture"){
             try{return Native.CaptureChild(new IntPtr(Int64.Parse(args[1],System.Globalization.CultureInfo.InvariantCulture)),args[3],args[2]=="1");}catch{return 9;}
         }
+        if(args.Length==1&&args[0]=="--tour-test")return TourTests.Run();
         if(args.Length==1&&args[0]=="--self-test")return Logic.Tests()?0:1;
         if(args.Length==1&&args[0]=="--ocr-test"){try{return Ocr.SelfTest()?0:1;}catch{return 2;}}
         bool created=false;using(var mutex=new Mutex(true,@"Local\OtomasyonAlarmMonitor03",out created)){

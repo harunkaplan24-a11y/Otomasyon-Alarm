@@ -1,6 +1,30 @@
-# Otomasyon Alarm 0.5 — Doğrudan TMS/Explorer şema izleme
+# Otomasyon Alarm 0.6 — Explorer turu (saha doğrulaması gereken pilot)
 
-Bu sürüm mevcut Trend 963 otomasyonunun yerine geçmez. **Yardımcı izleme aracıdır.** Otomasyon sunucusuna bağlanmaz, giriş yapmaz, komut göndermez, kontrol düğmelerini veya sayfa menülerini otomatik tıklamaz. Alarm ve su deposu seviyelerini yalnızca yetkili personelin açık bıraktığı pencere görüntülerinden okur. Gerçek sistemde kalibrasyon ve test gerekir.
+## Bu sürümde iki çalışma biçimi var
+
+**Explorer turu** tek bir ayrı IE penceresinde tanıtılmış menü bağlantılarına sırayla tıklar, belirlediğiniz alanları okur ve tur sonunda rapor verir. **İzlemeyi başlat** eski sabit pencere modudur, sayfa değiştirmez. Bir seferde tek mod çalışır. Uygulama sunucuya giriş yapmaz, oturum süresini uzatmaz ve şifre saklamaz.
+
+**Önemli:** Otomatik tur gerçek fare mesajı gönderir. Hedef bilgisayarınızdaki IE/Java uyumu ve görüntülerin güncelliği doğrulanmamıştır. Gezinmeyi önce test ortamında, yalnızca görüntüleme yetkili hesapla deneyin. Ayrı pencere aynı kullanıcı yetkilerini paylaşabilir. Yetkiyi program denetleyemez. Kumanda, ayar veya reset yetkisi olan kullanıcıda otomatik tur başlatmayın. Turu izleme sisteminin yerine kullanmayın. Ana Trend alarm ve operatör kontrolleri devam etmelidir. Tarama aralarında kısa olaylar kaçabilir. Tüm bildirimler turun sonuna kadar bekler.
+
+## İlk tur
+
+1. ZIP'i eksiksiz çıkarın. ocr klasörünün yanındaki OtomasyonAlarm.exe dosyasını açın. Ayrı Internet Explorer penceresinde tek sekmede giriş yapın. Pencereyi küçültmeyin, boyut ve yakınlaştırmayı sabit tutun.
+2. Ana pencerede **Sayfa ekle** ile her sayfayı bir kez tanıtın. Aynı IE penceresinde elle geçiş yaparak her biri için ayrı profil kaydedin. **4 sn sonra görüntü al** ardından eşsiz bir başlık seçin. Sol menüde hep görünen kodları başlık yapmayın. Ölçüm olmadan kaydedilen profil yalnızca geçiş içindir. Benzer sayfalarda **Sayfayı kopyala** kullanın, başlık ve her alanı kontrol edin.
+3. Her santralin durum yazısını **Ekipman / ölçüm alanı ekle** ile tanımlayın. Tür olarak Arıza / donma seçin. Isıtıcılarda aşağıdaki toplu tablo tanımını kullanın. **Alanları OCR ile test et** ile gerçek sayıları, kodları, ondalık virgülü ve değerleri karşılaştırın.
+4. **Explorer turu** penceresinden tarama için ayırdığınız IE penceresini seçin. **Sıraya ekle** ile örneğin KS-MH-01, KS-MH-02, ısıtıcı menüsü ve T1-K1 sayfalarını sıralayın. Her satırda **Normal yazanları da listele** tercihini kontrol edin. KS- veya Klima Santrali adlı sayfalarda önceden seçilir. Yalnızca tam Normal ifadesi bilgi olarak eklenir. Isıtıcı tablosunda Normal arıza hücreleri tek başına bulgu sayılmaz.
+5. Kaynak satırını seçin. Explorer'da o sayfayı açıp uygulamaya geri dönün. **Sonraki bağlantıyı tanıt** ile yalnız bir sonraki sayfayı açan menü yazısını çerçeveleyin ve etiketi aynen girin. Menü butonunun ortasını kapsayın. İzin verilen örnekler KS-MH-02, EF-MH-77, Klima Santralleri, Fanlar, Ana Sayfa, Elektrikli Isıtıcılar ve T1-K1. Bilinmeyen bağlantı adları kabul edilmez. Ara menü varsa ayrıca adım olarak ekleyin. Sadece son adımda tek tur için bağlantı gerekmez.
+6. Yükleme süresini sayfaların güncellenmesine göre ayarlayın. **0 dakika** tek turdur. Pozitif değerde sonraki tura kadar bu kadar dakika beklenir. Tekrarda son sayfadan ilkine dönüş bağlantısı da gerekir. **Turu kaydet**. Başlangıçta otomatik tıklama yapılmaz.
+7. İlk sayfayı açıp IE'yi küçültmeden arkada bırakın. İlk satırı seçin. **Seçili sayfayı dene (tıklamaz)**. Güncel veriyi elle doğrulayın. Önce sadece iki sayfayla, gözetim altında tek tur deneyin. Yetkiyi kontrol edin. **Turu başlat**. Çalışma sırasında bu IE penceresini kullanmayın. Ana Trend penceresini kullanabilirsiniz. **Durdur** derseniz sürmekte olan okuma tamamlanır, yeni geçişler durur.
+8. Tur sonunda **Tur raporu** içinde sağ tıklayın ve **Excel olarak kaydet (.xlsx)** seçin. Tur raporu bulguları, Tüm kontroller ise son okumaları içerir. Son dosya otomatik olarak %LOCALAPPDATA%\\OtomasyonAlarm\\son_tur.xlsx yoluna yazılır ve bir sonraki turda değiştirilir. Arşiv için ayrı adla kaydedin. Tur tanımı tur.json, bağımsız tur hafızası tur_hafiza.json dosyasındadır.
+
+## Sonuçların anlamı
+
+* Her sayfa iki ayrı görüntüyle değerlendirilir. Okunamayan veya birbiriyle çelişen sonuçlar kontrol gerekli olarak listelenir. Başlık, menü, hedef, Java alanı, boyut, oturum ya da pencere doğrulanamazsa otomatik gezinme ve tekrar durur. Bir yanlış geçişin ardından ikinci tıklama denenmez. Rapor eksik olarak işaretlenir. Görüntü doğrulaması verinin güncel olduğunu kanıtlamaz.
+* İlk doğrulanan mevcut arıza varsayılan olarak ses çıkarmaz, rapora dahil edilir. Kural düzenleyicisinde ilk kayıt seçeneği kaldırılabilir. Isıtıcı özel sıcaklık uyarısı ilk doğrulamada seslidir. Aynı gün aynı kayıt tekrar çalmaz. Okuma sorunları ayrı uyarıdır. Normal bilgi satırları arıza sesi vermez. Birden çok yeni alarmda tek ses kullanılır, özel ısıtıcı sesi önceliklidir. Tek seferlik tur sonunda sonuç penceresi açılır. Otomatik tekrarda yeni alarm veya izleme hatası olduğunda bildirim gösterilir.
+* Otomatik tıklama yalnızca kullanıcı tarafından seçilen IEFrame içindeki jp2launcher / SunAwtCanvas alanına gönderilir. Genel fare imleci hareket ettirilmez. Bazı Java sürümleri kapalı/örtülü pencerelerin görüntüsünü sunmaz veya arka plan tıklamasını kabul etmez. Zorla ön plana getirme, oturum açma veya yetki yükseltme yoktur.
+
+
+## Sabit pencere modu için ek bilgiler
 
 ## Kurulum
 
@@ -42,7 +66,7 @@ Yeni sürümün mevcut Trend 963 ekranında ve hedef Windows sürümünde doğru
 .NET Framework Windows x86 uygulaması. OCR: paketle birlikte dağıtılan Tesseract 5.5.0 (UB Mannheim Windows derlemesi) ve tessdata_fast 4.1.0 Türkçe/İngilizce modelleri. Kaynak ve lisans bilgileri paket içinde. GitHub Windows derlemesi alarm mantığını ve iki örnek OCR alanını test eder. Canlı sistem testinin yerine geçmez.
 
 
-## Elektrikli ısıtıcı özel kuralı (0.5)
+## Her iki modda elektrikli ısıtıcı özel kuralı
 
 Her mahal için aynı görüntüde ELK ISITICI START-STOP, ELK ISITICI DURUM ve ELK ISITICI UFL SICAKLIĞI okunur:
 
@@ -59,6 +83,4 @@ Her mahal için aynı görüntüde ELK ISITICI START-STOP, ELK ISITICI DURUM ve 
 3. Isıtıcı tablosundan toplu ekle > gerçek satır sayısını girin > Satırları oku. Program mahal kodlarını OCR ile okuyarak her satır için özel sıcaklık ve arıza kuralları üretir. Görüntüde çizilen bölgeleri kontrol edin.
 4. Alanları OCR ile test et. Her mahal kodunun ve sayısal değerin ekrandakilerle birebir eşleştiğini doğrulayın. Arka plan testiyle iki örtülü görüntü alınır. Görüntülerin ve canlı alanların güncelliğini doğrulayamıyorsanız bu yönteme güvenmeyin.
 5. Sayfayı kaydedin. Başka düzenlerde tek tek ısıtıcı kuralı oluşturup üfleme alanı, START-STOP ve DURUM bölgelerini seçebilirsiniz.
-6. Başka ekipman sayfalarının ayrı açık Explorer pencerelerini aynı şekilde ekleyin. Birer pencere farklı sayfaları açık tutabilir. URL Java içinde sayfa geçişinde değişmiyorsa bir URL listesiyle otomatik gezinilemez; bu sürüm Java sayfa geçişine otomatik tıklama yapmaz. Kapalı/açılmamış sayfalara erişim ve gerçek arka plan güncelliği henüz doğrulanmamıştır. Trend'in kendi alarm sistemi ve personel takibi sürmelidir.
-
-Bu sürüm merkezi Trend963Alarm.exe'den ayrıdır. Her iki yardımcıyı eşzamanlı yük bindirecek şekilde çalıştırmadan önce kurum BT/saha yetkilisiyle performansı doğrulayın. Kendi işlevleri dışında kontrol, kumanda, giriş veya oturum işlemi yapmaz.
+6. Tur için aynı IE penceresinde diğer sayfaları sırayla tanıtın. Sabit modda ayrı açık pencereler gerekir.

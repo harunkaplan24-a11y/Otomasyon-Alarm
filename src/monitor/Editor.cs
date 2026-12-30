@@ -100,7 +100,7 @@ internal sealed class PageEditor:Form {
         capture=Ui.Button("4 sn sonra görüntü al",delegate{CaptureImage();});top.Controls.Add(capture);
         var split=new SplitContainer{Dock=DockStyle.Fill,Size=new Size(1200,660),FixedPanel=FixedPanel.Panel2,Panel2MinSize=350,SplitterDistance=830};
         split.Panel1.Controls.Add(view);
-        var right=new Panel{Dock=DockStyle.Fill,Padding=new Padding(8)};
+        var right=new Panel{Dock=DockStyle.Fill,Padding=new Padding(8),AutoScroll=true};
         var fields=new TableLayoutPanel{Dock=DockStyle.Top,ColumnCount=1,AutoSize=true,Padding=new Padding(3)};fields.Controls.Add(Ui.Label("Sayfa adı (örn. Isıtma / KS-MH-12)"));name.Width=300;name.Dock=DockStyle.Top;fields.Controls.Add(name);
         fields.Controls.Add(Ui.Label("Sayfada değişmeyen benzersiz başlık"));anchorText.Dock=DockStyle.Top;fields.Controls.Add(anchorText);
         anchor=Ui.Button("Seçimi sayfa başlığı yap",delegate{if(!HasSelection())return;if(!MatchSize())return;Page.Anchor=Box.From(view.Selection);Page.AnchorText=anchorText.Text.Trim();view.Invalidate();UpdateInfo();});
@@ -122,7 +122,9 @@ internal sealed class PageEditor:Form {
         test=Ui.Button("Alanları OCR ile test et",delegate{Test();});backgroundTest=Ui.Button("Arka plan testi",delegate{TestBackground();});
         save=Ui.Button("Sayfayı kaydet",delegate{Save();});
         bottom.Controls.AddRange(new Control[]{test,backgroundTest,save,Ui.Button("Vazgeç",delegate{Close();})});
-        right.Controls.Add(rules);right.Controls.Add(fields);right.Controls.Add(bottom);split.Panel2.Controls.Add(right);
+        rules.Height=132;rules.Dock=DockStyle.Top;
+        right.Controls.Add(rules);right.Controls.Add(fields);
+        split.Panel2.Controls.Add(right);split.Panel2.Controls.Add(bottom);
         Controls.Add(split);Controls.Add(top);
         RefreshRules();RefreshWindows();UpdateInfo();
         FormClosing+=delegate(object sender,FormClosingEventArgs e){if(busy){e.Cancel=true;}};
@@ -183,7 +185,7 @@ internal sealed class PageEditor:Form {
     }
     bool Valid(bool needsImage){
         Page.Name=name.Text.Trim();Page.AnchorText=anchorText.Text.Trim();
-        if(Page.Name.Length==0||Page.AnchorText.Length<3||Page.Anchor==null||Page.Rules.Count==0||String.IsNullOrWhiteSpace(Page.Title)){MessageBox.Show("Sayfa adı, benzersiz başlık alanı ve en az bir ekipman alanı gerekir.");return false;}
+        if(Page.Name.Length==0||Page.AnchorText.Length<3||Page.Anchor==null||String.IsNullOrWhiteSpace(Page.Title)){MessageBox.Show("Sayfa adı, görüntü ve benzersiz başlık alanı gerekir.");return false;}
         if(Page.Rules.Any(r=>r.Kind=="heater"&&r.HeaterCommandArea==null&&r.HeaterStatusArea==null)){MessageBox.Show("Her ısıtıcı kuralında üfleme alanı ve en az START-STOP veya DURUM alanı bulunmalı.");return false;}
         if(needsImage&&view.Image==null){MessageBox.Show("Test için önce yeni görüntü alın.");return false;}
         return true;
@@ -227,6 +229,6 @@ internal sealed class PageEditor:Form {
             MessageBox.Show(this,"Sayfa başlığı eşleşti.\r\n\r\n"+String.Join("\r\n",lines),"OCR test sonucu");
         };worker.RunWorkerAsync();
     }
-    void Save(){if(!Valid(false))return;DialogResult=DialogResult.OK;Close();}
+    void Save(){if(!Valid(false))return;if(Page.Rules.Count==0&&MessageBox.Show(this,"Bu sayfa ölçüm içermiyor. Turda sadece menü geçişi için kaydedilsin mi?","Geçiş sayfası",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;DialogResult=DialogResult.OK;Close();}
 }
 }
