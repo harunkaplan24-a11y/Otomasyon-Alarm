@@ -24,7 +24,7 @@ internal static class AutoTests {
                 }
                 var words=AutoVision.Read(image,CancellationToken.None);
                 var s=AutoVision.Analyze(image,words,CancellationToken.None,false,true);
-                Check(AutoVision.BlueHome(s)&&AutoVision.TopGroups(s)==9,"nine blue tabs OCR: "+s.TopDiagnostic);
+                Check(AutoVision.BlueHome(s)&&AutoVision.TopGroups(s)==9,"nine blue tabs OCR: "+s.TopDiagnostic+" | "+s.BlueReadDetails);
                 if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Nine blue navigation tabs recognized with no home button: "+s.TopDiagnostic);
             }return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}

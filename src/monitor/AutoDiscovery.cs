@@ -38,7 +38,7 @@ internal sealed class AutoLink {public string Key;public Box Box;public string D
 internal sealed class AutoObservation {public Rule Rule;public Reading Reading;}
 internal sealed class AutoScreen {
     public List<AutoLink> Links=new List<AutoLink>();public List<AutoObservation> Observations=new List<AutoObservation>();
-    public HashSet<string> Titles=new HashSet<string>();public string Signature;public string TopDiagnostic="";public Size Size;public bool HeaterHeader;public int HeaterRows;public int UnreadLabels;
+    public HashSet<string> Titles=new HashSet<string>();public string Signature;public string TopDiagnostic="";public string BlueReadDetails="";public Size Size;public bool HeaterHeader;public int HeaterRows;public int UnreadLabels;
 }
 internal static class AutoVision {
     static readonly string[] Groups={"KLIMA SANTRALLERI","FANLAR","FCU","AMELIYATHANELER","VAV","ISITMA SISTEMI","SOGUTMA SISTEMI","DIGER SISTEMLER","ELEKTRIKLI ISITICILAR","EGZOZ FANLARI","SOGUTMA KULELERI","TRIJEN SISTEMI","JET SOGUTMA CHILLER"};
@@ -48,6 +48,9 @@ internal static class AutoVision {
         if(Regex.IsMatch(t,@"^VAV\s*'?\s*L[EA]R$"))return "VAV";
         if(t=="KLIMA SANTRAL")return "KLIMA SANTRALLERI";
         if(t=="ELK ISITICILAR"||t=="ELK. ISITICILAR"||t=="ELK ISITICI"||t=="ELK. ISITICI"||t=="ELEKTRIKLI ISITICI")return "ELEKTRIKLI ISITICILAR";
+        // Join/split whitespace only for exactly known navigation labels.
+        string compressed=Regex.Replace(t,@"\s+","");
+        foreach(var known in Groups.Concat(new[]{Home}))if(compressed==known.Replace(" ",""))return known;
         var match=Regex.Match(t,@"^AHU\s+LISTE\s*[-.]?\s*([1-9][0-9]?)$");
         if(match.Success)return "AHU LISTE-"+match.Groups[1].Value;
         return BridgeLogic.MenuKey(t);
@@ -127,6 +130,14 @@ internal static class AutoVision {
     }
     // If sparse OCR missed the light-blue root bar, isolate its colored buttons
     // from the background and OCR each independently. Never invent button names.
+    static OcrText BlueContrastRead(Bitmap b,Box box,int scale,string lang){
+        using(var crop=new Bitmap(box.W,box.H,PixelFormat.Format24bppRgb)){
+            int min=255,max=0;var values=new int[box.W*box.H];int i=0;
+            for(int y=0;y<box.H;y++)for(int x=0;x<box.W;x++){var c=b.GetPixel(box.X+x,box.Y+y);int v=(299*c.R+587*c.G+114*c.B)/1000;values[i++]=v;min=Math.Min(min,v);max=Math.Max(max,v);}
+            i=0;for(int y=0;y<box.H;y++)for(int x=0;x<box.W;x++){int v=values[i++];v=max>min?(v-min)*255/(max-min):v;crop.SetPixel(x,y,Color.FromArgb(v,v,v));}
+            return Ocr.Read(crop,new[]{new Box{X=0,Y=0,W=crop.Width,H=crop.Height}},false,scale,lang)[0];
+        }
+    }
     static void BlueBar(Bitmap b,AutoScreen s,CancellationToken token){
         // A partly recognized bar is not enough: retry all visible blue buttons.
         if(s.Links.Where(x=>x.Top&&x.Blue&&Category(x.Key)).Select(x=>x.Key).Distinct().Count()>=9)return;
@@ -162,11 +173,17 @@ internal static class AutoVision {
             // English OCR keeps the Latin navigation names and spacing intact;
             // Turkish model is an independent retry for accented names.
             var o=Ocr.Read(b,new[]{box},false,3,"eng")[0];string key=Key(o.Text);
+            var reads=new List<OcrText>{o};
             if(o.Confidence<65||!(Category(key)||key==Home)){
-                var other=Ocr.Read(b,new[]{box},false,4,"tur+eng")[0];string k2=Key(other.Text);
-                if(other.Confidence>=65&&(Category(k2)||k2==Home)){o=other;key=k2;}
-                else if(key==k2&&o.Confidence>=45&&other.Confidence>=45&&(Category(key)||key==Home))o.Confidence=65;
+                reads.Add(Ocr.Read(b,new[]{box},false,4,"tur+eng")[0]);
+                reads.Add(BlueContrastRead(b,box,2,"eng"));
+                reads.Add(BlueContrastRead(b,box,4,"eng"));
+                var accepted=reads.Where(x=>x.Confidence>=45&&(Category(Key(x.Text))||Key(x.Text)==Home))
+                    .GroupBy(x=>Key(x.Text)).Where(x=>x.Any(z=>z.Confidence>=65)||x.Count()>=2).ToList();
+                if(accepted.Count==1){key=accepted[0].Key;o=accepted[0].OrderByDescending(x=>x.Confidence).First();o.Confidence=Math.Max(65,o.Confidence);}
+                else o.Confidence=-1;
             }
+            s.BlueReadDetails+=box.X+": "+String.Join(" / ",reads.Select(x=>x.Text+" ("+x.Confidence.ToString("0")+")"))+"; ";
             if(o.Confidence>=65&&(Category(key)||key==Home))found.Add(new KeyValuePair<string,Box>(key,box));
         }
         if(found.Where(x=>Category(x.Key)).Select(x=>x.Key).Distinct().Count()<3)return;
