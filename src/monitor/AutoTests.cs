@@ -33,6 +33,7 @@ internal static class AutoTests {
     public static int Run(){
         string log=Environment.GetEnvironmentVariable("OA_AUTO_LOG");
         try{
+            DirectPagesTests.Run();
             var origin="http://tms.example";var current=new Uri(origin+"/schematics");
             Check(AutoForm.AllowedNavigation(new Uri(origin+"/next"),current,origin),"same origin allowed");
             Check(AutoForm.AllowedNavigation(new Uri("javascript:void(0)"),current,origin)&&AutoForm.AllowedNavigation(new Uri("about:blank"),current,origin),"trusted document internal navigation");
@@ -76,7 +77,7 @@ internal static class AutoTests {
                 var scr=AutoVision.Analyze(b,words,CancellationToken.None,false,false);
                 Check(AutoVision.BlueHome(scr)&&AutoVision.MenuReady(scr)&&AutoVision.TopGroups(scr)==4&&!scr.Links.Any(x=>x.Key==AutoVision.Home),"blue landing menu without Ana Sayfa");
             }
-            if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Origin guard and blank/stale transition checks; blue home menu with no Ana Sayfa, selection/splitter window tested; Auto navigation whitelist, explicit fault/tank/heat values, schedule rollover, interval: passed. Synthetic, no live connection.");
+            if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Direct TSS guard, session/query, explicit list, duplicate/privacy tests; origin guard and blank/stale transition checks; blue home menu with no Ana Sayfa, selection/splitter window tested; Auto navigation whitelist, explicit fault/tank/heat values, schedule rollover, interval: passed. Synthetic, no live connection.");
             return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}
     }

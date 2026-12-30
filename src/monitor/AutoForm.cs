@@ -58,12 +58,12 @@ internal sealed class AutoForm:Form {
     readonly NumericUpDown wait=new NumericUpDown{Minimum=2,Maximum=60,Value=5,Width=50};
     readonly Label status=new Label{Dock=DockStyle.Bottom,Height=55,Padding=new Padding(8),BackColor=Color.FromArgb(224,240,249)};
     readonly Label summary=new Label{Dock=DockStyle.Bottom,Height=32,Padding=new Padding(6),ForeColor=Color.DarkSlateGray};
-    readonly FlowLayoutPanel nav,bar;readonly Button discover,select,start,arm,stop,export,issuesButton,jabButton;
+    readonly FlowLayoutPanel nav,bar;readonly Button discover,legacyDiscover,directLinksButton,select,start,arm,stop,export,issuesButton,jabButton;
     JabDiagnosticForm jabForm;
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1000};
     readonly string settingsPath=Path.Combine(Store.Dir,"otomatik_kesif.json"),memoryPath=Path.Combine(Store.Dir,"otomatik_hafiza.json"),reportPath=Path.Combine(Store.Dir,"otomatik_son_rapor.xlsx");
-    AutoSettings data;Memory memory;CancellationTokenSource cancel;BackgroundWorker worker;bool armed,closing,storageError,discovering;DateTime next;
-    string authorizedOrigin="";volatile string stopReason="";TourReport last;List<string> issues=new List<string>();
+    AutoSettings data,previousDiscovery;Memory memory;CancellationTokenSource cancel;BackgroundWorker worker;bool armed,closing,storageError,discovering;DateTime next;
+    string authorizedOrigin="";bool directAuthorized,directLoadCompleted;Uri directExpected;readonly List<DirectPageLink> suppliedLinks=new List<DirectPageLink>(),observedLinks=new List<DirectPageLink>();volatile string stopReason="";TourReport last;List<string> issues=new List<string>();
     readonly string tracePath=Path.Combine(Store.Dir,"otomatik_tani.txt");
     readonly object traceLock=new object();readonly List<string> traceLines=new List<string>();
     void Trace(string message){
@@ -73,7 +73,7 @@ internal sealed class AutoForm:Form {
             try{Directory.CreateDirectory(Store.Dir);if(File.Exists(tracePath)&&new FileInfo(tracePath).Length>512000)File.WriteAllLines(tracePath,traceLines.ToArray());else File.AppendAllText(tracePath,line+Environment.NewLine);}catch{}
         }
     }
-    void ResetTrace(string operation){lock(traceLock){traceLines.Clear();try{Directory.CreateDirectory(Store.Dir);File.WriteAllText(tracePath,"");}catch{}}Trace("0.8.2 | "+operation+" başladı. Görüntüleme oturumu doğrulandı; parola ve URL kayda alınmaz.");}
+    void ResetTrace(string operation){lock(traceLock){traceLines.Clear();try{Directory.CreateDirectory(Store.Dir);File.WriteAllText(tracePath,"");}catch{}}Trace(Application.ProductVersion+" | "+operation+" başladı. Görüntüleme işlemi; parola ve URL kayda alınmaz.");}
     void ScriptError(object sender,HtmlElementErrorEventArgs e){
         if(worker==null&&!armed)return;
         bool focus=(e.Description??"").IndexOf("focus",StringComparison.OrdinalIgnoreCase)>=0;
@@ -90,20 +90,21 @@ internal sealed class AutoForm:Form {
         try{data=Store.Load<AutoSettings>(settingsPath);memory=Store.Load<Memory>(memoryPath);if(data.Entries==null||data.Times==null||memory.Alarms==null)throw new IOException("Otomatik hafıza geçersiz.");}
         catch(Exception ex){data=new AutoSettings();memory=new Memory();storageError=true;MessageBox.Show(ex.Message+" Eski kayıtlar korunacak.");}
         nav=Ui.Buttons(Ui.Label("TMS adresi"),address,Ui.Button("Bağlan",delegate{Connect();}),viewer,Ui.Label("Sayfa bekleme (sn)"),wait);
-        discover=Ui.Button("1. Ekipmanları keşfet",delegate{Discover();});select=Ui.Button("2. Ekipman / saat listesi",delegate{Choose();});
+        discover=Ui.Button("1. Adresle keşfet",delegate{Discover(true);});legacyDiscover=Ui.Button("Eski Java keşfi",delegate{Discover(false);});directLinksButton=Ui.Button("TSS bağlantı listesi",delegate{DirectLinkDialog();});select=Ui.Button("2. Ekipman / saat listesi",delegate{Choose();});
         start=Ui.Button("3. Şimdi tara",delegate{StartScan();});arm=Ui.Button("Planı etkinleştir",delegate{Arm();});stop=Ui.Button("Durdur",delegate{Stop();});
         export=Ui.Button("Son rapor / XLSX",delegate{Report();});issuesButton=Ui.Button("Keşif hataları / Tanılama",delegate{ShowIssues();});
         jabButton=Ui.Button("Java uyumluluk testi",delegate{
             if(worker!=null||armed||jabForm!=null)return;
             jabForm=new JabDiagnosticForm(Handle);jabForm.FormClosed+=delegate{jabForm=null;if(!closing)Render();};jabForm.Show(this);Render();
         });
-        bar=Ui.Buttons(discover,select,start,arm,stop,export,issuesButton,jabButton);
+        bar=Ui.Buttons(discover,directLinksButton,select,start,arm,stop,export,issuesButton,jabButton,legacyDiscover);
         Controls.Add(browser);Controls.Add(summary);Controls.Add(status);Controls.Add(bar);Controls.Add(nav);
         address.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Connect();}};
-        browser.DocumentCompleted+=delegate{
+        browser.DocumentCompleted+=delegate(object sender,WebBrowserDocumentCompletedEventArgs e){
+            try{if(directExpected!=null&&DirectPages.Current(e.Url,directExpected,authorizedOrigin)&&DirectPages.Current(browser.Url,directExpected,authorizedOrigin))directLoadCompleted=true;}catch{}
             try{var d=browser.Document;if(d!=null&&d.Window!=null){d.Window.Error-=ScriptError;d.Window.Error+=ScriptError;}}catch{}
             if(worker!=null||armed)Trace("IE belge yüklemesi tamamlandı.");
-            else status.Text="TMS girişi tamamlanınca görüntüleme oturumunu doğrulayıp Ekipmanları keşfet'e basın.";
+            else status.Text="TMS girişinden sonra Adresle keşfet seçeneğini kullanın; gerçek TSS bağlantıları gerekli.";
         };
         browser.Navigating+=delegate(object s,WebBrowserNavigatingEventArgs e){
             if(worker==null&&!armed)return;
@@ -117,7 +118,7 @@ internal sealed class AutoForm:Form {
             closing=true;if(jabForm!=null)jabForm.Close();armed=false;timer.Stop();if(worker!=null){e.Cancel=true;cancel.Cancel();status.Text="Tarama sonlandırılıyor; hafıza korunuyor…";return;}
             timer.Dispose();Audio.Stop();SaveSettings();
         };
-        Shown+=delegate{status.Text=storageError?"Hafıza hatası. Mevcut dosyalar değiştirilmeyecek.":"TMS adresini girip Bağlan'a basın; yalnızca görüntüleme yetkili oturum kullanın.";};
+        Shown+=delegate{status.Text=storageError?"Hafıza hatası. Mevcut dosyalar değiştirilmeyecek.":"TMS adresini girip Bağlan'a basın. Yeni adres modu için görüntüleme yetkinizin olması yeterli.";};
         Render();
     }
     static string Origin(Uri u){return u!=null&&(u.Scheme=="http"||u.Scheme=="https")?u.GetLeftPart(UriPartial.Authority):"";}
@@ -133,25 +134,106 @@ internal sealed class AutoForm:Form {
     void Connect(){
         if(worker!=null||armed)return;Uri u;if(!Uri.TryCreate(address.Text.Trim(),UriKind.Absolute,out u))Uri.TryCreate("http://"+address.Text.Trim(),UriKind.Absolute,out u);
         if(u==null||Origin(u)==""||!String.IsNullOrEmpty(u.UserInfo)){MessageBox.Show(this,"Geçerli TMS adresi girin. Kullanıcı adı ve şifreyi sitede yazın.");return;}
-        viewer.Checked=false;browser.Navigate(u);
+        viewer.Checked=false;directAuthorized=false;directExpected=null;suppliedLinks.Clear();observedLinks.Clear();browser.Navigate(u);
     }
     bool SaveSettings(){
         if(storageError)return false;try{Store.Write(settingsPath,data);return true;}
         catch(Exception ex){storageError=true;armed=false;if(cancel!=null)cancel.Cancel();status.Text="Hafıza kayıt hatası: "+ex.Message;return false;}
     }
     void Render(){
-        bool busy=worker!=null||armed;nav.Enabled=!busy&&jabForm==null;jabButton.Enabled=!busy&&jabForm==null;discover.Enabled=!busy&&jabForm==null&&!storageError;select.Enabled=!busy&&jabForm==null&&!storageError;start.Enabled=!busy&&jabForm==null&&!storageError&&data.Entries.Any(x=>x.Selected);arm.Enabled=start.Enabled;
+        bool busy=worker!=null||armed;nav.Enabled=!busy&&jabForm==null;jabButton.Enabled=!busy&&jabForm==null;discover.Enabled=!busy&&jabForm==null&&!storageError;legacyDiscover.Enabled=discover.Enabled;directLinksButton.Enabled=!busy&&jabForm==null;select.Enabled=!busy&&jabForm==null&&!storageError;start.Enabled=!busy&&jabForm==null&&!storageError&&data.Entries.Any(x=>x.Selected);arm.Enabled=start.Enabled;
         stop.Enabled=busy;export.Enabled=worker==null&&!armed&&File.Exists(reportPath);issuesButton.Enabled=worker==null&&!armed;
-        summary.Text="Keşfedilen: "+data.Entries.Count+"  |  Seçilen: "+data.Entries.Count(x=>x.Selected)+"  |  ✓ Okunan: "+data.Entries.Count(x=>x.Status.StartsWith("✓"))+"  |  "+(armed?"Sonraki tarama: "+next.ToString("dd.MM HH:mm"):"Plan pasif");
+        summary.Text=(data.DirectMode?"Adres modu | ":"Eski Java modu | ")+"Keşfedilen: "+data.Entries.Count+"  |  Seçilen: "+data.Entries.Count(x=>x.Selected)+"  |  ✓ Okunan: "+data.Entries.Count(x=>x.Status.StartsWith("✓"))+"  |  "+(armed?"Sonraki tarama: "+next.ToString("dd.MM HH:mm"):"Plan pasif");
     }
-    void ValidateConnection(){
-        if(storageError)throw new IOException("Hafıza hatası.");if(!viewer.Checked)throw new IOException("Otomatik gezinmede yalnızca görüntüleme yetkili TMS oturumu kullanılmalı.");
-        authorizedOrigin=CurrentOrigin();if(authorizedOrigin==""||!Ocr.Installed())throw new IOException("TMS bağlantısı veya OCR eksik.");
+    void ValidateConnection(bool direct){
+        if(storageError)throw new IOException("Hafıza hatası.");
+        var origin=CurrentOrigin();if(origin==""||!Ocr.Installed())throw new IOException("TMS bağlantısı veya OCR eksik.");
+        if(!String.IsNullOrEmpty(authorizedOrigin)&&authorizedOrigin!=origin){directAuthorized=false;suppliedLinks.Clear();observedLinks.Clear();}
+        authorizedOrigin=origin;
+        if(direct){
+            if(!directAuthorized){
+                if(MessageBox.Show(this,"Bu TMS oturumunda sayfaları görüntüleme yetkiniz var mı? Adres modu yalnızca açık oturumdaki veya sizin sağladığınız gerçek TSS sayfa bağlantılarını açar. Ekipman komutu, Java tıklaması, form gönderimi veya DDC erişimi yapmaz.","Görüntüleme onayı",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)
+                    throw new IOException("Yetkili görüntüleme onayı verilmedi.");
+                directAuthorized=true;
+            }
+        }else if(!viewer.Checked)throw new IOException("Eski Java tıklama yönteminde yalnızca görüntüleme yetkili TMS oturumu kullanılmalı.");
     }
-    AutoNavigator BeginWorker(){
-        stopReason="";ResetTrace(discovering?"Keşif":"Tarama");
+    T OnUi<T>(Func<T> operation){
+        if(closing||IsDisposed)throw new OperationCanceledException("Köprü kapatılıyor.");
+        if(InvokeRequired){try{return (T)Invoke(operation);}catch(System.Reflection.TargetInvocationException ex){if(ex.InnerException is IOException||ex.InnerException is OperationCanceledException)throw ex.InnerException;throw new IOException("Köprü belge işlemi doğrulanamadı.");}}
+        return operation();
+    }
+    DirectPageSnapshot InspectDirect(){
+        return OnUi(delegate{
+            if(CurrentOrigin()!=authorizedOrigin)throw new IOException("TMS oturumu değişti.");
+            return ReadDirectSnapshot();
+        });
+    }
+    DirectPageSnapshot ReadDirectSnapshot(){
+        var snapshot=DirectPages.Inspect(browser,authorizedOrigin,null);
+        // Remember exact visible category/equipment links only in this browser
+        // session. Intermediate generic labels may be page-specific.
+        observedLinks.RemoveAll(x=>{Uri valid;return !DirectPages.TryTarget(x.Url.AbsoluteUri,browser.Url,authorizedOrigin,snapshot.Sids,out valid);});
+        foreach(var link in snapshot.Links.Where(x=>AutoVision.Category(x.Key)||AutoVision.Code(x.Key)||x.Key==AutoVision.Home)){
+            if(observedLinks.Count>=250){snapshot.Limited=true;break;}
+            if(!observedLinks.Any(x=>x.Key==link.Key&&String.Equals(x.Url.AbsoluteUri,link.Url.AbsoluteUri,StringComparison.Ordinal)))observedLinks.Add(link);
+        }
+        DirectPages.AppendSupplied(snapshot,browser.Url,authorizedOrigin,suppliedLinks.Concat(observedLinks));
+        return snapshot;
+    }
+    string[] DirectKeys(){
+        if(cancel!=null)cancel.Token.ThrowIfCancellationRequested();
+        var snapshot=InspectDirect();Trace(snapshot.Summary());return snapshot.Keys();
+    }
+    bool DirectVisit(string key){
+        if(cancel!=null)cancel.Token.ThrowIfCancellationRequested();
+        return OnUi(delegate{
+            if(cancel==null||cancel.IsCancellationRequested||CurrentOrigin()!=authorizedOrigin||!directAuthorized)
+                throw new OperationCanceledException("Doğrudan bağlantı oturumu sona erdi.");
+            if(browser.IsBusy)throw new IOException("TMS önceki belgeyi yüklemeye devam ediyor.");
+            var snap=ReadDirectSnapshot();var target=snap.Unique(key);
+            // Do not create a SID, change query values or call any applet method.
+            bool already=DirectPages.Current(browser.Url,target,authorizedOrigin);
+            directExpected=target;directLoadCompleted=false;
+            try{browser.Navigate(target);}catch{directExpected=null;throw new IOException("İzinli TSS belge isteği başlatılamadı.");}
+            return already;
+        });
+    }
+    bool DirectCurrent(){
+        if(cancel!=null)cancel.Token.ThrowIfCancellationRequested();
+        return OnUi(delegate{
+            try{return directLoadCompleted&&!browser.IsBusy&&browser.ReadyState==WebBrowserReadyState.Complete&&
+                DirectPages.Current(browser.Url,directExpected,authorizedOrigin)&&browser.Document!=null&&
+                DirectPages.Current(browser.Document.Url,directExpected,authorizedOrigin);}catch{return false;}
+        });
+    }
+    void DirectLinkDialog(){
+        if(worker!=null||armed||jabForm!=null)return;
+        try{
+            string origin=CurrentOrigin();
+            if(origin=="")throw new IOException("Önce TMS'ye normal giriş yapın.");
+            var snapshot=DirectPages.Inspect(browser,origin,suppliedLinks.Concat(observedLinks));
+            using(var d=new Form{Text="Doğrudan TSS bağlantıları • yerel oturum",Size=new Size(840,510),MinimumSize=new Size(650,400),StartPosition=FormStartPosition.CenterParent,Font=Font}){
+                var note=new Label{Dock=DockStyle.Top,Height=120,Padding=new Padding(10),Text=snapshot.Summary()+"\r\n\r\nHTML bağlantıları varsa otomatik kullanılır. Yoksa yalnız yetkili kaynaktan alınmış gerçek sayfa bağlantıları eklenebilir. Her satır: Menü/ekipman adı | sayfa adresi. URL ve SID diske yazılmaz. Liste yalnız bu oturumda geçerlidir."};
+                var input=new TextBox{Dock=DockStyle.Fill,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,MaxLength=250000,Font=new Font("Consolas",10)};
+                var controls=Ui.Buttons(Ui.Button("Yerel listeyi kullan",delegate{
+                    try{
+                        var refreshed=DirectPages.Inspect(browser,origin,null);
+                        var set=DirectPages.ParseList(input.Text,browser.Url,origin,refreshed.Sids);
+                        suppliedLinks.Clear();suppliedLinks.AddRange(set);input.Clear();
+                        status.Text=set.Count+" oturuma ait TSS bağlantısı eklendi. Sayfalar henüz doğrulanmadı.";d.Close();
+                    }catch(Exception ex){MessageBox.Show(d,ex is IOException?ex.Message:"Bağlantı listesi doğrulanamadı.");}
+                }),Ui.Button("Yerel listeyi temizle",delegate{suppliedLinks.Clear();input.Clear();status.Text="Oturumluk bağlantı listesi temizlendi.";d.Close();}),Ui.Button("Kapat",delegate{d.Close();}));
+                controls.Dock=DockStyle.Bottom;d.Controls.Add(input);d.Controls.Add(note);d.Controls.Add(controls);d.ShowDialog(this);
+            }
+        }catch(Exception ex){MessageBox.Show(this,ex is IOException?ex.Message:"HTML bağlantıları okunamadı.","TSS bağlantı listesi");}
+    }
+    AutoNavigator BeginWorker(bool direct){
+        stopReason="";directExpected=null;ResetTrace((discovering?"Keşif":"Tarama")+(direct?" / doğrudan TSS":" / eski Java"));
         cancel=new CancellationTokenSource();SuppressScriptDialog(true);
-        var session=new BridgeSession(Handle,browser.Handle,cancel.Token);return new AutoNavigator(session,cancel.Token,(int)wait.Value,Trace);
+        var session=new BridgeSession(Handle,browser.Handle,cancel.Token);
+        return direct?new AutoNavigator(session,cancel.Token,(int)wait.Value,Trace,DirectKeys,DirectVisit,DirectCurrent):
+            new AutoNavigator(session,cancel.Token,(int)wait.Value,Trace);
     }
     void CreateWorker(){
         worker=new BackgroundWorker{WorkerReportsProgress=true};
@@ -165,10 +247,13 @@ internal sealed class AutoForm:Form {
             }
         };
         worker.RunWorkerCompleted+=delegate(object s,RunWorkerCompletedEventArgs e){
-            bool wasDiscovery=discovering;worker.Dispose();worker=null;cancel.Dispose();cancel=null;SuppressScriptDialog(false);
+            bool wasDiscovery=discovering;worker.Dispose();worker=null;cancel.Dispose();cancel=null;directExpected=null;SuppressScriptDialog(false);
+            int newVerified=wasDiscovery?data.Entries.Count(x=>x.Status=="Keşfedildi"):0;
+            if(wasDiscovery&&previousDiscovery!=null&&newVerified==0){data=previousDiscovery;issues.Add("Yeni doğrudan keşifte doğrulanan sayfa yok; önceki seçim ve plan korundu.");}
+            previousDiscovery=null;
             if(e.Error!=null){issues.Add(e.Error.Message);Trace("İşlem hatası: "+e.Error.Message);status.Text=e.Error.Message;armed=false;}
             else if(wasDiscovery){
-                int verified=data.Entries.Count(x=>x.Status=="Keşfedildi");
+                int verified=newVerified;
                 status.Text="Keşif sona erdi • "+verified+" doğrulanmış kayıt; "+issues.Count+" hata. "+(issues.Count>0?issues[0]:"Ekipman listesini kontrol edin.");
                 Trace("Keşif bitti: "+verified+" doğrulanmış kayıt, "+issues.Count+" hata.");
             }else if(e.Result is TourReport){
@@ -186,21 +271,32 @@ internal sealed class AutoForm:Form {
             SaveSettings();
             if(closing){Close();return;}
             if(armed&&!storageError){try{next=AutoClock.Next(DateTime.Now,data);}catch{armed=false;}}Render();
-            if(wasDiscovery&&data.Entries.Any(x=>x.Status=="Keşfedildi")&&!storageError)Choose();else if(!wasDiscovery&&!armed&&!storageError&&last!=null)Report();
+            if(wasDiscovery&&newVerified>0&&!storageError)Choose();else if(!wasDiscovery&&!armed&&!storageError&&last!=null)Report();
         };
     }
-    void Discover(){
+    void Discover(bool direct){
         try{
-            ValidateConnection();
+            ValidateConnection(direct);
+            if(direct){
+                var prescan=InspectDirect();
+                if(!prescan.Keys().Any(x=>AutoVision.Category(x)||AutoVision.Code(x))){
+                    ResetTrace("Doğrudan TSS ön denetimi");
+                    Trace(prescan.Summary());
+                    issues=new List<string>{"Oturumda doğrulanabilir grup veya ekipman TSS bağlantısı yok. Java tıklaması veya farklı adres denemesi yapılmadı. Mevcut liste korunuyor."};
+                    Trace(issues[0]);status.Text=issues[0];ShowIssues();return;
+                }
+            }
+            previousDiscovery=direct?Store.Copy(data):null;
             if(!String.Equals(data.Origin,authorizedOrigin,StringComparison.OrdinalIgnoreCase)){
                 if(data.Entries.Count>0&&MessageBox.Show(this,"Farklı TMS adresi. Önceki keşif listesi saklanıp yeni liste oluşturulsun mu?","Keşif",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
                 if(data.Entries.Count>0)Store.Write(Path.Combine(Store.Dir,"kesif_yedek_"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".json"),data);
                 data.Entries.Clear();data.Origin=authorizedOrigin;
             }
+            data.DirectMode=direct;
             // Keep existing choices and mark unvisited old entries as stale, never silently scanned.
             var old=data.Entries.ToDictionary(x=>x.Id,x=>x.Selected);
             foreach(var row in data.Entries){row.Status="Önceki keşif / doğrulanmadı";row.Selected=false;}
-            status.Text="Ana menü okunuyor… Keşif otomatik başlayacak.";discovering=true;issues=new List<string>();var navigator=BeginWorker();CreateWorker();var w=worker;var token=cancel.Token;
+            status.Text="Ana menü okunuyor… Keşif otomatik başlayacak.";discovering=true;issues=new List<string>();var navigator=BeginWorker(data.DirectMode);CreateWorker();var w=worker;var token=cancel.Token;
             w.DoWork+=delegate(object s,DoWorkEventArgs e){
                 try{navigator.Discover(entry=>{if(old.ContainsKey(entry.Id))entry.Selected=old[entry.Id];w.ReportProgress(0,new AutoProgress{Entry=entry,Status="Keşfedildi"});},msg=>w.ReportProgress(0,new AutoProgress{Message=msg}),issues);}
                 catch(OperationCanceledException){issues.Add(String.IsNullOrEmpty(stopReason)?"Keşif durduruldu; liste eksik.":stopReason);Trace("Keşif tamamlanmadan sonlandı.");}
@@ -208,23 +304,23 @@ internal sealed class AutoForm:Form {
             // Existing entry update should restore saved selection on rediscovery.
             w.ProgressChanged+=delegate(object s,ProgressChangedEventArgs e){var p=e.UserState as AutoProgress;if(p!=null&&p.Entry!=null){var item=data.Entries.FirstOrDefault(x=>x.Id==p.Entry.Id);if(item!=null){item.Selected=p.Entry.Selected;SaveSettings();Render();}}};
             w.RunWorkerAsync();Render();
-        }catch(Exception ex){Trace("Keşif başlatma hatası: "+ex.Message);if(worker==null)SuppressScriptDialog(false);MessageBox.Show(this,ex.Message,"Keşif");}
+        }catch(Exception ex){Trace("Keşif başlatma hatası: "+ex.Message);if(worker==null){SuppressScriptDialog(false);if(previousDiscovery!=null){data=previousDiscovery;previousDiscovery=null;Render();}}MessageBox.Show(this,ex.Message,"Keşif");}
     }
     void Choose(){
         if(worker!=null||armed)return;using(var d=new AutoChoiceForm(data)){if(d.ShowDialog(this)==DialogResult.OK){data=d.Result;SaveSettings();Render();}}
     }
     void Arm(){
-        try{ValidateConnection();if(data.Origin!=authorizedOrigin||!data.Entries.Any(x=>x.Selected))throw new IOException("Bu oturum için ekipman keşfedip seçin.");next=AutoClock.Next(DateTime.Now,data);armed=true;status.Text="Plan etkin. İlk tarama "+next.ToString("dd.MM.yyyy HH:mm");Render();}
+        try{ValidateConnection(data.DirectMode);if(data.Origin!=authorizedOrigin||!data.Entries.Any(x=>x.Selected))throw new IOException("Bu oturum için ekipman keşfedip seçin.");next=AutoClock.Next(DateTime.Now,data);armed=true;status.Text="Plan etkin. İlk tarama "+next.ToString("dd.MM.yyyy HH:mm");Render();}
         catch(Exception e){MessageBox.Show(this,e.Message,"Tarama planı");}
     }
     void StartScan(){
         if(worker!=null)return;
         try{
-            ValidateConnection();if(data.Origin!=authorizedOrigin)throw new IOException("Bu bağlantı için yeniden keşif yapın.");
+            ValidateConnection(data.DirectMode);if(data.Origin!=authorizedOrigin)throw new IOException("Bu bağlantı için yeniden keşif yapın.");
             var entries=Store.Copy(data.Entries.Where(x=>x.Selected&&!x.Status.StartsWith("Önceki keşif")).ToList());
             if(entries.Count==0)throw new IOException("Önce doğrulanmış ekipmanları seçin.");
             discovering=false;foreach(var en in data.Entries.Where(x=>x.Selected))en.Status="Bekliyor";
-            var navigator=BeginWorker();CreateWorker();var w=worker;
+            var navigator=BeginWorker(data.DirectMode);CreateWorker();var w=worker;
             w.DoWork+=delegate(object s,DoWorkEventArgs e){e.Result=navigator.Run(entries,memory,(entry,mark)=>w.ReportProgress(0,new AutoProgress{Entry=entry,Status=mark}),msg=>w.ReportProgress(0,new AutoProgress{Message=msg}),()=>Store.Write(memoryPath,memory),authorizedOrigin);};
             w.RunWorkerAsync();Render();
         }catch(Exception ex){armed=false;Trace("Tarama başlatma hatası: "+ex.Message);if(worker==null)SuppressScriptDialog(false);Render();MessageBox.Show(this,ex.Message,"Tarama");}

@@ -273,7 +273,7 @@ internal static class JabReadOnly {
         s.AfterBackground=JabWin.Background(target);return s;
     }
     internal static int Worker(IntPtr target,uint pid,string output){
-        var log=new StringBuilder();log.AppendLine("OTOMASYON ALARM 0.8.4 — Java Access Bridge salt okunur tanılama");
+        var log=new StringBuilder();log.AppendLine("OTOMASYON ALARM 0.8.5 — Java Access Bridge salt okunur tanılama");
         log.AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+" | x86 istemci | Windows "+(Environment.Is64BitOperatingSystem?"x64":"x86"));
         log.AppendLine("Yalnız seçilen pencere ve Java çocukları. Alarm, gezinme, fare ve ayar değişikliği yok.");
         try{

@@ -1,3 +1,15 @@
+# Otomasyon Alarm 0.8.5 — Doğrudan TSS bağlantı pilotu
+
+0.8.4 saha raporunda Java ağacındaki anonim düğmeler kaydırma kontrolleriyle uyumluydu; ekipman adları ve değerleri doğrulanmadı. Bu sürüm mevcut Explorer köprüsünde Java tıklaması yerine açık, yetkili TMS oturumunda gerçek HTML bağlantılarından doğrudan şema açmayı dener.
+
+1. **Otomatik keşif • Explorer** içinde normal TMS girişi yapın. Ana menü açıkken **Adresle keşfet** deyin. Görüntüleme yetkinizi onaylayın. Adres modu yalnız sayfa görüntüler; kontrol komutu, Java eylemi, form gönderimi, DDC bağlantısı veya fiziksel fare kullanımı yapmaz. Eski Java keşfi ayrı düğmededir ve önceki görüntüleme yetkili hesap şartına tabidir.
+2. **TSS bağlantı listesi** açık sayfanın aynı kaynaklı HTML belgelerindeki güvenli sayfa bağlantılarını özetler. Bu işlev Java tuvalindeki gizli bağlantıları çıkarmaz. Doğrulanmış erişim yoksa eski liste korunur. İstenirse yetkili kaynaktan alınan gerçek adresler yerel olarak bir defada eklenebilir: her satır `Menü veya ekipman kodu | gerçek TSS sayfa adresi`. Örnek adres uydurulmaz veya ağ taraması yapılmaz.
+3. Adresler yalnız aynı kökenli `/Pages/... .tss` belge yolu, bilinen menü/ekipman adı, izinli sorgu parametreleri ve aynı mevcut oturum koşullarında kullanılır. SID oluşturulmaz veya değiştirilmez. URL ve oturum anahtarı saklanmaz; Görülen kategori/ekipman bağlantıları da yalnızca geçerli oturum belleğinde tutulur; eklenen adres listesi uygulama kapatılınca ya da tekrar Bağlan denince kaybolur. Çakışan veya eksik adreslerde otomatik tıklamaya dönülmez.
+4. İki görsel okumada hedef adres ve sayfa kimliği doğrulanmazsa keşif/tarama başarısız sayılır. Doğrudan modda kayıtlı seçim ve saat planı, yerel hafıza, alarm kuralları ve XLSX işlevleri korunur; kapalı/gizli veya bağlantısı olmayan sayfalar kapsanmış sayılmaz.
+5. Pencereyi küçültmeyin veya kilitlemeyin; başka uygulamada çalışma sırasında arka plan görüntüsü güncelliği henüz saha testinde doğrulanmadı. Yalnız yardımcı izleme amacıyla kullanın, mevcut hastane alarm sistemi yerine geçmez.
+
+Windows CI aynı kaynak, şema yolu, oturum, parametre, çakışma, liste ve gizlilik kontrolleri, yerel sentetik HTTP sayfasında gerçek Explorer belge geçişi ile mevcut OCR, Java, alarm/Excel ve plan testlerini çalıştırır. Gerçek hastane oturumu, doğrudan TSS erişimi, bütün sayfaların kapsaması ve güncel canlı değerler doğrulanmamıştır.
+
 # Otomasyon Alarm 0.8.4 — Java düğme ve değer tanılaması (salt okunur)
 
 0.8.3 tanılamasında gerçek Explorer köprüsünde Java kökleri okunmuş ancak etiket bulunmamıştır. 0.8.4 artık etiket dışında güvenli düğüm adlarını, açıklamalarını, mevcut erişilebilir metin ve değer arayüzlerinin salt okunur sonuçlarını da sayar. Düğme eylem bayrağı yalnızca metadata olarak gösterilir. Hiçbir Java eylemi çağrılmaz, hiçbir fare/odak/gezinme/ayar değişikliği yapılmaz.

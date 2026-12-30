@@ -19,7 +19,7 @@ public sealed class AutoEntry {
 }
 public sealed class AutoSettings {
     public List<AutoEntry> Entries{get;set;} public List<string> Times{get;set;} public int Interval{get;set;}
-    public bool ByClock{get;set;} public string Origin{get;set;} public string DiscoveryNote{get;set;}
+    public bool ByClock{get;set;} public bool DirectMode{get;set;} public string Origin{get;set;} public string DiscoveryNote{get;set;}
     public AutoSettings(){Entries=new List<AutoEntry>();Times=new List<string>();Interval=60;ByClock=true;Origin="";DiscoveryNote="";}
 }
 internal static class AutoClock {
@@ -319,7 +319,8 @@ internal static class AutoVision {
 }
 internal sealed class AutoNavigator {
     readonly BridgeSession session;readonly CancellationToken token;readonly int delay;readonly Action<string> trace;List<string> currentPath;
-    public AutoNavigator(BridgeSession session,CancellationToken token,int delay,Action<string> trace=null){this.session=session;this.token=token;this.delay=delay;this.trace=trace??delegate{};}
+    readonly Func<string[]> directKeys;readonly Func<string,bool> directNavigate;readonly Func<bool> directCurrent;
+    public AutoNavigator(BridgeSession session,CancellationToken token,int delay,Action<string> trace=null,Func<string[]> directKeys=null,Func<string,bool> directNavigate=null,Func<bool> directCurrent=null){this.session=session;this.token=token;this.delay=delay;this.trace=trace??delegate{};this.directKeys=directKeys;this.directNavigate=directNavigate;this.directCurrent=directCurrent;}
     static string Describe(AutoScreen s){return "Üst menü: "+s.TopDiagnostic+" | Alt menü: "+s.Links.Count(x=>!x.Top)+" | Başlık: "+String.Join(", ",s.Titles.Take(12))+" | Görüntü: "+s.Size.Width+"x"+s.Size.Height;}
     // An empty/partially painted page is not evidence of navigation. For non-code
     // links, require a recognizable destination and matching structural identity twice.
@@ -339,17 +340,25 @@ internal sealed class AutoNavigator {
     }
     AutoScreen Follow(AutoScreen old,string key){
         if(!AutoVision.SafeKey(key))throw new IOException("Geçersiz gezinme etiketi.");
-        if(AutoVision.Code(key)&&old.Titles.Contains(key))return old;
-        var l=Find(old,key);trace("Hedef: "+key+" | "+Describe(old)+" | Bağlantı: "+l.Box.X+","+l.Box.Y+" / "+l.Box.W+"x"+l.Box.H);
-        session.ClickVerified(l.Box,l.Digest,old.Size);trace("Doğrulanmış Java tuvaline hareket + tıklama gönderildi: "+key);session.Wait(delay*1000);
+        bool already=false;
+        if(directNavigate!=null){
+            trace("Doğrudan TSS hedefi: "+key+" | "+Describe(old));
+            already=directNavigate(key);
+            trace("Doğrudan izinli sayfa isteği gönderildi. Fare veya Java tıklaması yok.");
+        }else{
+            if(AutoVision.Code(key)&&old.Titles.Contains(key))return old;
+            var l=Find(old,key);trace("Hedef: "+key+" | "+Describe(old)+" | Bağlantı: "+l.Box.X+","+l.Box.Y+" / "+l.Box.W+"x"+l.Box.H);
+            session.ClickVerified(l.Box,l.Digest,old.Size);trace("Doğrulanmış Java tuvaline hareket + tıklama gönderildi: "+key);
+        }
+        session.Wait(delay*1000);
         AutoScreen previous=null;string lastError="";
         // Do not click twice. AWT can render the next schematic asynchronously.
         // Retry only reading, not activating a different target or a control.
         for(int read=1;read<=4;read++){
             token.ThrowIfCancellationRequested();
             try{
-                var next=Screen();bool valid=Transition(old,next,key);
-                trace("Geçiş okuma "+read+"/4: "+key+" | "+Describe(next)+" | Kimlik değişti: "+(next.Signature!=old.Signature)+" | Hedef adayı: "+valid);
+                var next=Screen();bool location=directCurrent==null||directCurrent();bool valid=location&&(Transition(old,next,key)||(already&&!AutoVision.Code(key)&&!String.IsNullOrEmpty(next.Signature)&&(AutoVision.MenuReady(next)||next.Links.Any(x=>!x.Top)||next.Titles.Count>0)));
+                trace("Geçiş okuma "+read+"/4: "+key+" | "+Describe(next)+" | Kimlik değişti: "+(next.Signature!=old.Signature)+" | Adres doğrulandı: "+location+" | Hedef adayı: "+valid);
                 if(valid&&previous!=null&&previous.Signature==next.Signature)return next;
                 previous=valid?next:null;
             }catch(OperationCanceledException){throw;}catch(Exception e){lastError=e.Message;trace("Geçiş görüntüsü alınamadı: "+e.Message);previous=null;}
@@ -359,6 +368,12 @@ internal sealed class AutoNavigator {
     }
     AutoScreen Root(){
         var s=Screen();trace("Üst menü denetimi: "+Describe(s));
+        if(directKeys!=null){
+            var keys=directKeys();
+            if(keys.Any(x=>AutoVision.Category(x)||AutoVision.Code(x)))return s;
+            if(keys.Contains(AutoVision.Home)){s=Follow(s,AutoVision.Home);if(directKeys().Any(x=>AutoVision.Category(x)||AutoVision.Code(x)))return s;}
+            throw new IOException("İzinli HTML/TSS üst menü bağlantısı bulunamadı. Java tıklamasına dönülmedi.");
+        }
         // Real TMS landing page has a light-blue category bar and NO home link.
         if(AutoVision.BlueHome(s))return s;
         int homes=s.Links.Count(x=>x.Key==AutoVision.Home);
@@ -369,10 +384,13 @@ internal sealed class AutoNavigator {
         throw new IOException("Üst ekipman menüsü doğrulanamadı. Tanınan menüler: "+s.TopDiagnostic+". Ana sayfanın üst kısmını kontrol edin.");
     }
     AutoScreen Open(List<string> route){
+        if(directKeys!=null&&(route.Count==1||AutoVision.Code(route.Last()))&&directKeys().Contains(route.Last())){
+            var page=Follow(Screen(),route.Last());currentPath=new List<string>(route);return page;
+        }
         // Adjacent verified equipment pages often share the Navigator. Avoid a full
         // trip back to the home page for each sibling, but re-read the link live.
         if(currentPath!=null&&route.Count>1&&currentPath.Count>1&&route[0]==currentPath[0]&&AutoVision.Code(route.Last())){
-            var here=Screen();if(here.Titles.Contains(currentPath.Last())&&here.Links.Count(x=>x.Key==route.Last())==1){
+            var here=Screen();if(here.Titles.Contains(currentPath.Last())&&(directKeys!=null?directKeys().Contains(route.Last()):here.Links.Count(x=>x.Key==route.Last())==1)){
                 var direct=Follow(here,route.Last());currentPath=new List<string>(route);return direct;
             }
         }
@@ -381,17 +399,20 @@ internal sealed class AutoNavigator {
     static string EntryKey(List<string> route){return String.Join(" / ",route);}
     public List<AutoEntry> Discover(Action<AutoEntry> found,Action<string> progress,List<string> issues){
         progress("Ana menü okunuyor…");var result=new List<AutoEntry>();var root=Root();trace("Başlangıç menüsü: "+Describe(root));progress("Tanınan üst menüler: "+root.TopDiagnostic);var pending=new Queue<List<string>>();
-        foreach(var l in root.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)).Select(x=>x.Key).Distinct())pending.Enqueue(new List<string>{l});
+        var first=directKeys!=null?directKeys().Where(x=>AutoVision.Category(x)||AutoVision.Code(x)):root.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)).Select(x=>x.Key).Distinct();
+        foreach(var l in first)pending.Enqueue(new List<string>{l});
         var seen=new HashSet<string>();int tried=0;
         while(pending.Count>0&&tried<250){
-            token.ThrowIfCancellationRequested();var path=pending.Dequeue();string visit=path[0]+"|"+path.Last();if(!seen.Add(visit))continue;tried++;
+            token.ThrowIfCancellationRequested();var path=pending.Dequeue();string visit=directKeys!=null&&AutoVision.Code(path.Last())?path.Last():path[0]+"|"+path.Last();if(!seen.Add(visit))continue;tried++;
             string id=EntryKey(path);progress("Keşif "+tried+" • "+id);
             try{
                 var page=Open(path);trace("Sayfa geçişi doğrulandı: "+id+" | "+Describe(page));
-                var e=new AutoEntry{Id=id,Name=path.Last(),Group=path[0],Route=path,Status="Keşfedildi"};result.Add(e);found(e);
+                var e=new AutoEntry{Id=id,Name=path.Last(),Group=directKeys!=null&&path.Count==1&&AutoVision.Code(path[0])?"Doğrudan ekipman":path[0],Route=path,Status="Keşfedildi"};result.Add(e);found(e);
                 if(path.Count<4){
-                    foreach(var key in page.Links.Where(x=>!x.Top&&!path.Contains(x.Key)).Select(x=>x.Key).Distinct()){var child=new List<string>(path);child.Add(key);pending.Enqueue(child);}
-                    foreach(var key in page.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)&&!path.Contains(x.Key)&&!root.Links.Any(z=>z.Key==x.Key)).Select(x=>x.Key).Distinct()){var child=new List<string>(path);child.Add(key);pending.Enqueue(child);}
+                    var actual=directKeys==null?null:new HashSet<string>(directKeys());
+                    if(actual!=null&&page.Links.Any(x=>!x.Top&&!path.Contains(x.Key)&&!actual.Contains(x.Key)))issues.Add(id+": bazı görünen alt menülerin doğrudan adresi yok; kapsam eksik.");
+                    foreach(var key in page.Links.Where(x=>!x.Top&&!path.Contains(x.Key)&&(actual==null||actual.Contains(x.Key))).Select(x=>x.Key).Distinct()){var child=new List<string>(path);child.Add(key);pending.Enqueue(child);}
+                    foreach(var key in page.Links.Where(x=>x.Top&&AutoVision.Category(x.Key)&&!path.Contains(x.Key)&&!root.Links.Any(z=>z.Key==x.Key)&&(actual==null||actual.Contains(x.Key))).Select(x=>x.Key).Distinct()){var child=new List<string>(path);child.Add(key);pending.Enqueue(child);}
                 }else if(page.Links.Any(x=>!x.Top&&!path.Contains(x.Key)))issues.Add(id+": daha derin bağlantılar keşif sınırında.");
             }catch(OperationCanceledException){throw;}catch(Exception e){
                 issues.Add(id+": "+e.Message);trace("Geçiş hatası: "+id+" | "+e.Message);
@@ -411,7 +432,8 @@ internal sealed class AutoNavigator {
         for(;i<entries.Count;i++){
             var e=entries[i];try{
                 token.ThrowIfCancellationRequested();progress("Tarama "+(i+1)+"/"+entries.Count+" • "+e.Id);mark(e,"Taranıyor");
-                var target=Open(e.Route);var a=Screen(true);session.Wait(1200);var b=Screen(true);
+                var target=Open(e.Route);var a=Screen(true);if(directCurrent!=null&&!directCurrent())throw new IOException("Doğrudan sayfa adresi ilk okumada doğrulanmadı.");
+                session.Wait(1200);var b=Screen(true);if(directCurrent!=null&&!directCurrent())throw new IOException("Doğrudan sayfa adresi ikinci okumada doğrulanmadı.");
                 if(a.Signature!=target.Signature||b.Signature!=a.Signature)throw new IOException("Sayfa kimliği iki okumada uyuşmadı.");
                 if(a.Observations.Count==0||b.Observations.Count==0)throw new IOException("Otomatik tanınan kontrol alanı yok; sayfa normal kabul edilmedi.");
                 var page=new Page{Name=e.Id};var ar=new PageResult{Page=page};var br=new PageResult{Page=page};
