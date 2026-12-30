@@ -300,7 +300,7 @@ internal static class Ocr {
     static string Quote(string s){return "\""+s+"\"";}
     public static bool Installed(){return File.Exists(Exe)&&File.Exists(Path.Combine(Dir,@"tessdata\eng.traineddata"))&&File.Exists(Path.Combine(Dir,@"tessdata\tur.traineddata"));}
     // One run for a page's isolated value fields. Coordinates from TSV map words back to crops.
-    public static OcrText[] Read(Bitmap image,IList<Box> boxes,bool numeric=false,int scale=3,string language=null,bool signed=false){
+    public static OcrText[] Read(Bitmap image,IList<Box> boxes,bool numeric=false,int scale=3,string language=null,bool signed=false,bool menuCode=false){
         var res=boxes.Select(x=>new OcrText()).ToArray();if(boxes.Count==0)return res;
         if(!Installed())throw new IOException("OCR klasörü eksik. ZIP dosyasını tüm klasörleriyle çıkarın.");
         const int gap=24;int width=20,height=gap;
@@ -319,9 +319,25 @@ internal static class Ocr {
 
                     }
                 }
+                if(menuCode){
+                    // Normalize each isolated glyph region separately. Colored button fills and
+                    // their shadows must not affect the OCR contrast or word dictionary.
+                    foreach(var rr in positions){
+                        int min=255,max=0;var gray=new byte[rr.Width*rr.Height];int k=0;
+                        for(int y=rr.Top;y<rr.Bottom;y++)for(int x=rr.Left;x<rr.Right;x++){
+                            var c=mosaic.GetPixel(x,y);int v=(299*c.R+587*c.G+114*c.B)/1000;
+                            gray[k++]=(byte)v;min=Math.Min(min,v);max=Math.Max(max,v);
+                        }
+                        if(max>min){
+                            k=0;for(int y=rr.Top;y<rr.Bottom;y++)for(int x=rr.Left;x<rr.Right;x++){
+                                int v=(gray[k++]-min)*255/(max-min);mosaic.SetPixel(x,y,Color.FromArgb(v,v,v));
+                            }
+                        }
+                    }
+                }
                 mosaic.Save(path,ImageFormat.Png);
             }
-            string args=Quote(path)+" stdout --tessdata-dir "+Quote(Path.Combine(Dir,"tessdata"))+" -l "+(language??(numeric?"eng":"tur+eng"))+" --oem 1 --psm "+(boxes.Count==1?"7":"6")+(numeric?" -c tessedit_char_whitelist=0123456789,.%"+(signed?"+-":""):"")+" -c tessedit_create_tsv=1";
+            string args=Quote(path)+" stdout --tessdata-dir "+Quote(Path.Combine(Dir,"tessdata"))+" -l "+(language??(numeric?"eng":"tur+eng"))+" --oem 1 --psm "+(boxes.Count==1?"7":"6")+(numeric?" -c tessedit_char_whitelist=0123456789,.%"+(signed?"+-":""):"")+(menuCode?" -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-. -c load_system_dawg=0 -c load_freq_dawg=0":"")+" -c tessedit_create_tsv=1";
             var psi=new ProcessStartInfo(Exe,args){WorkingDirectory=Dir,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
             psi.EnvironmentVariables["OMP_THREAD_LIMIT"]="2";
             var sb=new StringBuilder();var err=new StringBuilder();

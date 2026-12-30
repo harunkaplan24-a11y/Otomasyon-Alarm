@@ -1,4 +1,6 @@
-# Otomasyon Alarm 0.7.1 — Klima Navigator düzeltmesi
+# Otomasyon Alarm 0.7.2 — Klima Navigator kod okuma düzeltmesi
+
+Renkli menü düğmelerinin kenar çizgileri OCR tarafından karakter olarak okunursa, program kodun ortadaki bölümünü iki farklı ölçekte, kontrastı düzelterek ve sınırlandırılmış karakter kümesiyle okur. Eksik veya çelişkili kod tahmin edilmez; sağdaki listeyi gerçek menüyle karşılaştırın. Kaydetmeden önce görsel doğrulama gerekir. Okunamayan satır numaraları gösterilir.
 
 KS-MH-01 detay ekranı örneğinde Navigator'da 19 satır ve 1 sütun var. Menü çerçevesi ilk KS-MH-01 butonundan son KS-MH-19'a kadar **tüm satırları** içermeli; Navigator başlığını dışarıda bırakın. Üst ekipman başlığı tek satırda KS-MH-01/EF-MH-02/EF-MH-03 gibi birleşik olabilir. Başlığın tamamını kapsayan geniş, ince bir alan seçin. Artık üst başlıktaki ilk KS kodu ve ardından gelen EF kodlarıyla menü kodu doğrulanabilir. Menüde eksik okunan kodlar bildirilir. Şablon test/kaydet düğmeleri sabit alt satıra taşındı. Tarayıcı Görünüm % ayarını önce deneyin (örn. %75); IE yakınlaştırması Java appletini her zaman ölçeklemeyebilir. Bütün durum alanları ekrana sığmadan o alanlar için güvenilir tarama yapılamaz. Yakınlaştırmayı değiştirirseniz şablonu yeni ölçekte tanımlayın. Yalnız aynı düzenli santraller için ortak alan kullanın; bir ve iki aspiratörlü farklı düzenler için ayrı şablon gerekebilir. Gerçek arka plan tıklaması henüz saha testinden geçmedi.
 

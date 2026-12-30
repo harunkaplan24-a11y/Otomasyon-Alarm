@@ -19,6 +19,9 @@ internal static class BridgeTests {
             var p=Store.Copy(Sample());p.Validate();
             Check(BridgeLogic.MenuKey("KS-MH01")=="KS-MH-01"&&BridgeLogic.MenuKey("KS-MH.07")=="KS-MH-07","menu punctuation");
             Check(BridgeLogic.HeadingMatches("KS-MH-01/EF-MH-02/EF-MH-03","KS-MH-01"),"compound title");
+            Check(BridgeLogic.MenuKey("KS.MH.O2")=="KS-MH-02"&&BridgeLogic.MenuKey("KS-MHO5")=="KS-MH-05"&&BridgeLogic.MenuKey("KS-T2-01")=="KS-T2-01","bounded code corrections");
+            Check(BridgeLogic.AgreeCode(new OcrText{Text="KS-MHO1",Confidence=35},new OcrText{Text="KS.MH.01",Confidence=25})=="KS-MH-01","two read agreement");
+            Check(BridgeLogic.AgreeCode(new OcrText{Text="KS-MH-01",Confidence=99},new OcrText{Text="KS-MH-02",Confidence=99})==null&&BridgeLogic.AgreeCode(new OcrText{Text="RESET",Confidence=99},new OcrText{Text="RESET",Confidence=99})==null,"reject conflicting or command text");
             Check(!BridgeLogic.HeadingMatches("KS-MH-02/EF-MH-01","KS-MH-01")&&!BridgeLogic.HeadingMatches("KS-MH-01/RESET","KS-MH-01"),"wrong title");
             var cells=p.Cells();Check(cells.Count==2&&cells[0].Rect().Bottom<cells[1].Rect().Top,"menu geometry");
             p.Targets[1].Menu="RESET";try{p.Validate();return 2;}catch(IOException){}
@@ -62,7 +65,30 @@ internal static class BridgeTests {
                 Check(x.Error==null&&x.Readings[pageA.Rules[0].Id].State==0&&y.Error==null&&y.Readings[pageB.Rules[0].Id].State==1,"reused field template");
                 try{BridgeLogic.CreatePage(a,p,p.Targets[1]);return 4;}catch(IOException){}
                 if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Bulk menu: "+String.Join(", ",items.Select(i=>i.Label))+"; two pages, same template, NORMAL and ARIZA verified.");
-            }return 0;
+            }
+            // Small centered codes, colored buttons, dark edges, and 19 rows.
+            var nav=new BridgeProfile{Rows=19,Cols=1,Menu=new Box{X=0,Y=0,W=210,H=19*30}};
+            using(var image=new Bitmap(210,19*30))
+            using(var g=Graphics.FromImage(image))
+            using(var font=new Font("Arial",12,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center}){
+                g.Clear(Color.White);
+                for(int i=0;i<19;i++){
+                    var rect=new Rectangle(4,i*30+2,202,26);
+                    using(var brush=new SolidBrush(i==0?Color.LightGray:Color.PeachPuff))g.FillRectangle(brush,rect);
+                    g.DrawRectangle(Pens.Gray,rect);
+                    g.DrawString("KS-MH-"+(i+1).ToString("00"),font,Brushes.Black,rect,fmt);
+                }
+                var menu=BridgeLogic.MenuItems(image,nav);
+                Check(menu.Count==19&&menu.Select((m,i)=>m.Label=="KS-MH-"+(i+1).ToString("00")).All(x=>x),"19 colored menu rows: "+String.Join(", ",menu.Select(i=>i.Label)));
+                // Verify the specialized path directly, not only when ordinary OCR fails.
+                var area=BridgeLogic.MenuTextArea(nav.Cells()[0]);
+                var readA=Ocr.Read(image,new[]{area},false,3,"eng",false,true)[0];
+                var readB=Ocr.Read(image,new[]{area},false,4,"eng",false,true)[0];
+                Check(BridgeLogic.AgreeCode(readA,readB)=="KS-MH-01","border-free agreement: "+readA.Text+" / "+readB.Text);
+                if(!String.IsNullOrEmpty(log))File.AppendAllText(log,"\n19 colored bordered rows recognized; isolated code agreement verified.");
+            }
+            return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}
     }
 }

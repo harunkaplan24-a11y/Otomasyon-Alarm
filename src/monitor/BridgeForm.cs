@@ -83,8 +83,12 @@ internal sealed class BridgeEditor:Form {
             foreach(var item in found.Where(i=>!duplicates.Contains(i.Label))){
                 string heading;targets.Rows.Add(true,item.Label,old.TryGetValue(item.Label,out heading)?heading:item.Label);
             }
-            Hint(targets.Rows.Count+"/"+(Profile.Rows*Profile.Cols)+" bağlantı okundu. Eksikse menüyü yeniden seçin. KS başlığındaki /EF kodları için ayrı giriş gerekmez.");
-            if(targets.Rows.Count<Profile.Rows*Profile.Cols)MessageBox.Show(this,targets.Rows.Count+" bağlantı tanındı, "+(Profile.Rows*Profile.Cols-targets.Rows.Count)+" hücre listelenmedi. Ekrandaki kodlarla karşılaştırın; eksik santral otomatik taranmaz.","Menü okuma sonucu");
+            Hint(targets.Rows.Count+"/"+(Profile.Rows*Profile.Cols)+" bağlantı okundu. Kodları görseldeki sırayla karşılaştırın. KS başlığındaki /EF kodları için ayrı giriş gerekmez.");
+            if(targets.Rows.Count<Profile.Rows*Profile.Cols){
+                var cells=Profile.Cells();var missing=Enumerable.Range(0,cells.Count).Where(i=>!found.Any(f=>f.Area.X==cells[i].X&&f.Area.Y==cells[i].Y&&!duplicates.Contains(f.Label))).Select(i=>(i+1).ToString());
+                MessageBox.Show(this,targets.Rows.Count+" bağlantı tanındı, "+(Profile.Rows*Profile.Cols-targets.Rows.Count)+" hücre listelenmedi. Okunamayan sıra: "+String.Join(", ",missing)+". Ekrandaki kodlarla karşılaştırın; eksik santral otomatik taranmaz.","Menü okuma sonucu");
+            }
+            else MessageBox.Show(this,"Bütün "+targets.Rows.Count+" bağlantı okundu. Sağdaki kodları sol menüyle karşılaştırın.","Menü okuma sonucu");
             if(targets.Rows.Count==0)throw new IOException("Menü kodu okunamadı. Sadece görünen bağlantıların çerçevesini ve gerçek satır/sütun sayısını kontrol edin.");
         }catch(Exception e){Error(e);}finally{Cursor=Cursors.Default;}
     }
@@ -105,7 +109,10 @@ internal sealed class BridgeEditor:Form {
             var lines=p.Rules.Select(r=>r.Name+"   "+(data.Readings.ContainsKey(r.Id)&&data.Readings[r.Id].State>=0?data.Readings[r.Id].Text+" / "+data.Readings[r.Id].Label:"OKUNAMADI")).ToArray();
             bool bad=data.Readings.Count!=p.Rules.Count||data.Readings.Values.Any(r=>r.State<0);
             MessageBox.Show(this,String.Join("\r\n",lines.Take(35))+"\r\n\r\n"+(bad?"Bazı alanlar okunamadı. Şablonu düzeltin.":"Görüntü değerlerini kontrol edin. "+Profile.Targets.Count+" ekipman seçildi."),"Şablon testi");
-            if(save&&!bad){DialogResult=DialogResult.OK;Close();}
+            if(save&&!bad){
+                if(MessageBox.Show(this,"Menü kodları ve seçilen kontrol alanları gerçek görüntüyle eşleşiyor mu?","Şablon onayı",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                DialogResult=DialogResult.OK;Close();
+            }
         }catch(Exception e){Error(e);}finally{Cursor=Cursors.Default;}
     }
 }

@@ -90,6 +90,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v0.7.1-monitor-$env:GITHUB_RUN_NUMBER"
-          gh release create $tag OtomasyonAlarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Otomasyon Alarm 0.7.1 - Navigator 19 santral" --notes "Pilot: 19 satirli Navigator, birlesik KS ve EF basligi, satir OCR geri okuma, zoom, gorunur kaydet dugmesi ve Excel. Canli Java tiklamasi sahada dogrulanmadi. Salt goruntuleme yetkili oturum kullanin." --prerelease
+          $tag = "v0.7.2-monitor-$env:GITHUB_RUN_NUMBER"
+          gh release create $tag OtomasyonAlarm.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Otomasyon Alarm 0.7.2 - Navigator kod okuma" --notes "Pilot: kenar cizgilerinden arindirilmis iki olcekli Navigator OCR, 19 satirli Navigator, birlesik KS ve EF basligi, satir OCR geri okuma, zoom, gorunur kaydet dugmesi ve Excel. Canli Java tiklamasi sahada dogrulanmadi. Salt goruntuleme yetkili oturum kullanin." --prerelease
           if ($LASTEXITCODE -ne 0) { throw "Release failed" }

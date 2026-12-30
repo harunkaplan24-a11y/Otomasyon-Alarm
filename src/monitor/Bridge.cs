@@ -54,8 +54,9 @@ internal static class BridgeLogic {
     // Normalize only bounded equipment-code punctuation variations; never turn a command into a page name.
     public static string MenuKey(string label){
         string key=Logic.Normalize(label);
-        var m=Regex.Match(key,@"^(KS|EF)\s*[-.]\s*([A-Z]{1,3}[0-9]?)\s*[-. ]?\s*([0-9]{2,3}[A-Z]?)$");
-        return m.Success?m.Groups[1].Value+"-"+m.Groups[2].Value+"-"+m.Groups[3].Value:key;
+        var m=Regex.Match(key,@"^(KS|EF)[-.\s]*([A-Z]{1,3}[0-9]?)[-.\s]*([0-9O]{2,3})([A-Z]?)$");
+        // O is a zero only within the strictly numeric suffix, not in the equipment prefix.
+        return m.Success?m.Groups[1].Value+"-"+m.Groups[2].Value+"-"+m.Groups[3].Value.Replace('O','0')+m.Groups[4].Value:key;
     }
     public static bool HeadingMatches(string read,string expected){
         string s=Logic.Normalize(read), e=Logic.Normalize(expected);
@@ -70,8 +71,34 @@ internal static class BridgeLogic {
         string label=MenuKey(word.Text);
         return word.Confidence>=65&&TourWindow.Allowed(label)?new BridgeMenuItem{Area=cell,Label=label,Fingerprint=Digest(b,cell)}:null;
     }
+    static bool EquipmentCode(string value){return Regex.IsMatch(value,@"^(KS|EF)-[A-Z]{1,3}[0-9]?-[0-9]{2,3}[A-Z]?$")&&TourWindow.Allowed(value);}
+    internal static Box MenuTextArea(Box box){
+        // TMS Navigator: centered short code, grey border and orange/grey fill.
+        int dx=box.W/5,dy=Math.Max(2,box.H/7);
+        if(box.W-2*dx<12||box.H-2*dy<6)return box;
+        return new Box{X=box.X+dx,Y=box.Y+dy,W=box.W-2*dx,H=box.H-2*dy};
+    }
+    internal static string AgreeCode(OcrText a,OcrText b){
+        var x=MenuKey(a.Text);var y=MenuKey(b.Text);
+        return a.Confidence>=15&&b.Confidence>=15&&x==y&&EquipmentCode(x)?x:null;
+    }
     public static BridgeMenuItem ReadCell(Bitmap b,Box box){
-        return FromWord(b,box,Ocr.Read(b,new[]{box},false,3,"eng")[0]);
+        var plain=FromWord(b,box,Ocr.Read(b,new[]{box},false,3,"eng")[0]);
+        if(plain!=null)return plain;
+        // Two differently scaled, contrast-normalized reads without the visual border.
+        // Do not accept a weak single read or guess a missing row from its position.
+        var crop=MenuTextArea(box);
+        var a=Ocr.Read(b,new[]{crop},false,3,"eng",false,true)[0];
+        var c=Ocr.Read(b,new[]{crop},false,4,"eng",false,true)[0];
+        var code=AgreeCode(a,c);
+        if(code==null){
+            // Third read at a slightly different scale only confirms an actual agreeing pair.
+            var d=Ocr.Read(b,new[]{crop},false,5,"eng",false,true)[0];
+            var ad=AgreeCode(a,d);var cd=AgreeCode(c,d);
+            code=ad??cd;
+        }
+        if(code==null)return null;
+        return new BridgeMenuItem{Area=box,Label=code,Fingerprint=Digest(b,box)};
     }
     public static List<BridgeMenuItem> MenuItems(Bitmap b,BridgeProfile p){
         var cells=p.Cells();var list=new List<BridgeMenuItem>();
