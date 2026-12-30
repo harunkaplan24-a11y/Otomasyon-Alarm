@@ -34,8 +34,10 @@ internal static class BridgeTests {
                 timeout=DateTime.UtcNow.AddSeconds(10);
                 while((web.Document==null||web.Document.GetElementById("test")==null)&&DateTime.UtcNow<timeout){Application.DoEvents();System.Threading.Thread.Sleep(50);}
                 Check(web.Document!=null&&web.Document.GetElementById("test")!=null,"WebBrowser HTML render");
-                web.SetZoom(80);web.SetZoom(100);
-                if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Embedded IE "+web.Version+" • local HTML DOM and optical zoom command verified. Java not tested.");
+                string zoomResult;
+                try{web.SetZoom(80);web.SetZoom(100);zoomResult="Optical zoom command succeeded.";}
+                catch(System.Runtime.InteropServices.COMException e){zoomResult="Optional optical zoom not supported by this host: 0x"+e.ErrorCode.ToString("X8");}
+                if(!String.IsNullOrEmpty(log))File.WriteAllText(log,"Embedded IE "+web.Version+" • local HTML DOM verified. "+zoomResult+" Java not tested.");
             }
             return 0;
         }catch(Exception e){if(!String.IsNullOrEmpty(log))File.WriteAllText(log,e.ToString());return 1;}

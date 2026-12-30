@@ -110,6 +110,7 @@ internal sealed class BridgeEditor:Form {
     }
 }
 internal sealed class BridgeBrowser:WebBrowser {
+    public BridgeBrowser(){AllowWebBrowserDrop=false;}
     public void SetZoom(int percent){
         if(percent<50||percent>150)throw new ArgumentOutOfRangeException("percent");
         dynamic control=ActiveXInstance;object input=percent,output=null;
