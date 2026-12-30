@@ -50,11 +50,14 @@ internal static class AutoVision {
         if(t=="ELK ISITICILAR"||t=="ELK. ISITICILAR"||t=="ELK ISITICI"||t=="ELK. ISITICI"||t=="ELEKTRIKLI ISITICI")return "ELEKTRIKLI ISITICILAR";
         // Join/split whitespace only for exactly known navigation labels.
         string compressed=Regex.Replace(t,@"\s+","");
+        // Verified OCR confusion on the Turkish cooling tab only; never general fuzzy matching.
+        if(CoolingAlias(t))return "SOGUTMA SISTEMI";
         foreach(var known in Groups.Concat(new[]{Home}))if(compressed==known.Replace(" ",""))return known;
         var match=Regex.Match(t,@"^AHU\s+LISTE\s*[-.]?\s*([1-9][0-9]?)$");
         if(match.Success)return "AHU LISTE-"+match.Groups[1].Value;
         return BridgeLogic.MenuKey(t);
     }
+    static bool CoolingAlias(string text){return Regex.Replace(Logic.Normalize(text),@"\s+","")=="SOAUTMASISTEMI";}
     public static bool Category(string key){return Groups.Contains(key);}
     public static bool Code(string text){
         string t=Key(text);
@@ -174,12 +177,12 @@ internal static class AutoVision {
             // Turkish model is an independent retry for accented names.
             var o=Ocr.Read(b,new[]{box},false,3,"eng")[0];string key=Key(o.Text);
             var reads=new List<OcrText>{o};
-            if(o.Confidence<65||!(Category(key)||key==Home)){
+            if(o.Confidence<65||!(Category(key)||key==Home)||CoolingAlias(o.Text)){
                 reads.Add(Ocr.Read(b,new[]{box},false,4,"tur+eng")[0]);
                 reads.Add(BlueContrastRead(b,box,2,"eng"));
                 reads.Add(BlueContrastRead(b,box,4,"eng"));
                 var accepted=reads.Where(x=>x.Confidence>=45&&(Category(Key(x.Text))||Key(x.Text)==Home))
-                    .GroupBy(x=>Key(x.Text)).Where(x=>x.Any(z=>z.Confidence>=65)||x.Count()>=2).ToList();
+                    .GroupBy(x=>Key(x.Text)).Where(x=>x.Any(z=>z.Confidence>=65&&!CoolingAlias(z.Text))||x.Count()>=2).ToList();
                 if(accepted.Count==1){key=accepted[0].Key;o=accepted[0].OrderByDescending(x=>x.Confidence).First();o.Confidence=Math.Max(65,o.Confidence);}
                 else o.Confidence=-1;
             }
@@ -298,8 +301,8 @@ internal static class AutoVision {
         var menuContext=p.Any(x=>x.Y<b.Height/4&&Key(x.Text)==Home&&Painted(b,x.Box,true))||p.Where(x=>x.Y<b.Height/4&&Category(Key(x.Text))&&Painted(b,x.Box,true)).Select(x=>Key(x.Text)).Distinct().Count()>=3;
         foreach(var a in p.Where(x=>x.Confidence>=55).OrderByDescending(x=>x.Box.W)){
             string key=Key(a.Text);
-            if(a.Y<b.Height/4&&(key==Home||Category(key))&&Painted(b,a.Box,true))AddLink(b,s,key,a.Box,true);
-            else if(menuContext&&a.Y<b.Height/3&&(Category(key)||Regex.IsMatch(key,@"^AHU LISTE-[1-9][0-9]?$")||Regex.IsMatch(key,@"^[0-9]{1,2}[.]? KAT$"))&&Painted(b,a.Box,false))AddLink(b,s,key,a.Box,false);
+            if(!CoolingAlias(a.Text)&&a.Y<b.Height/4&&(key==Home||Category(key))&&Painted(b,a.Box,true))AddLink(b,s,key,a.Box,true);
+            else if(!CoolingAlias(a.Text)&&menuContext&&a.Y<b.Height/3&&(Category(key)||Regex.IsMatch(key,@"^AHU LISTE-[1-9][0-9]?$")||Regex.IsMatch(key,@"^[0-9]{1,2}[.]? KAT$"))&&Painted(b,a.Box,false))AddLink(b,s,key,a.Box,false);
             if(a.Y<b.Height/6&&a.X>b.Width/3&&a.Confidence>=60)
                 foreach(var piece in Logic.Normalize(a.Text).Split('/'))if(Code(piece.Trim()))s.Titles.Add(Key(piece.Trim()));
         }
