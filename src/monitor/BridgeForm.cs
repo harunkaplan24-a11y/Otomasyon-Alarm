@@ -19,10 +19,9 @@ internal sealed class BridgeEditor:Form {
     readonly DataGridView targets=new DataGridView{Dock=DockStyle.Top,Height=170,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill};
     readonly ListBox fields=new ListBox{Dock=DockStyle.Top,Height=95};
     readonly Label hint=new Label{AutoSize=true,MaximumSize=new Size(370,0),Padding=new Padding(4)};
-    bool busy;
     public BridgeEditor(Bitmap image,BridgeProfile original){
         Profile=original==null?new BridgeProfile():Store.Copy(original);
-        if(original!=null&&original.Template.Width!=image.Width||original!=null&&original.Template.Height!=image.Height)
+        if(original!=null&&(original.Template.Width!=image.Width||original.Template.Height!=image.Height))
             throw new IOException("Pencere boyutu şablondan farklı. Aynı boyutta açın veya yeni şablon oluşturun.");
         Profile.Template.Width=image.Width;Profile.Template.Height=image.Height;
         Text="Tek şablon ile ekipmanları tara";Font=new Font("Segoe UI",10);WindowState=FormWindowState.Maximized;MinimumSize=new Size(850,600);
@@ -55,7 +54,6 @@ internal sealed class BridgeEditor:Form {
         stack.Controls.Add(hint);RefreshFields();
         var bottom=Ui.Buttons(Ui.Button("Şablonu test et",delegate{Test(false);}),Ui.Button("Test et ve kaydet",delegate{Test(true);}),Ui.Button("Vazgeç",delegate{Close();}));bottom.Dock=DockStyle.Bottom;
         Controls.Add(split);Controls.Add(bottom);
-        FormClosing+=delegate(object sender,FormClosingEventArgs e){if(busy)e.Cancel=true;};
         Hint("Sol görüntüde fareyle çerçeve çizin, sonra sağdaki uygun düğmeye basın. Menünün yalnızca sayfa açan bağlantılarını seçin.");
     }
     Box Selection(){var r=view.Selection;if(r.Width<8||r.Height<8)throw new IOException("Önce sol görüntü üzerinde alanı çerçeveleyin.");return Box.From(r);}
@@ -74,7 +72,7 @@ internal sealed class BridgeEditor:Form {
     }
     void ReadMenu(){
         try{
-            Profile.Menu=Selection();Profile.Rows=(int)rows.Value;Profile.Cols=(int)cols.Value;view.Invalidate();
+            Profile.Menu=Selection();Profile.Rows=(int)rows.Value;Profile.Cols=(int)cols.Value;view.Invalidate();Hint("Menü yazıları okunuyor…");hint.Refresh();Cursor=Cursors.WaitCursor;
             var found=BridgeLogic.MenuItems(view.Image,Profile);
             var duplicates=found.GroupBy(x=>x.Label).Where(g=>g.Count()>1).Select(g=>g.Key).ToList();
             var old=Profile.Targets.ToDictionary(t=>Logic.Normalize(t.Menu),t=>t.Heading);
@@ -84,10 +82,11 @@ internal sealed class BridgeEditor:Form {
             }
             Hint(found.Count+" bağlantı okundu. Gezilmesini istediğiniz kodları işaretleyin. Başlık farklıysa sağ sütunda düzeltin. Tekrarlanan kodlar alınmaz.");
             if(targets.Rows.Count==0)throw new IOException("Menü kodu okunamadı. Sadece görünen bağlantıların çerçevesini ve gerçek satır/sütun sayısını kontrol edin.");
-        }catch(Exception e){Error(e);}
+        }catch(Exception e){Error(e);}finally{Cursor=Cursors.Default;}
     }
     void Test(bool save){
         try{
+            Hint("Şablon doğrulanıyor…");hint.Refresh();Cursor=Cursors.WaitCursor;
             targets.EndEdit();Profile.Name=name.Text.Trim();Profile.ListNormal=normal.Checked;
             Profile.Targets=new List<BridgeTarget>();
             foreach(DataGridViewRow row in targets.Rows)if(Convert.ToBoolean(row.Cells[0].Value))
@@ -103,11 +102,11 @@ internal sealed class BridgeEditor:Form {
             bool bad=data.Readings.Count!=p.Rules.Count||data.Readings.Values.Any(r=>r.State<0);
             MessageBox.Show(this,String.Join("\r\n",lines.Take(35))+"\r\n\r\n"+(bad?"Bazı alanlar okunamadı. Şablonu düzeltin.":"Görüntü değerlerini kontrol edin. "+Profile.Targets.Count+" ekipman seçildi."),"Şablon testi");
             if(save&&!bad){DialogResult=DialogResult.OK;Close();}
-        }catch(Exception e){Error(e);}
+        }catch(Exception e){Error(e);}finally{Cursor=Cursors.Default;}
     }
 }
 internal sealed class BridgeForm:Form {
-    readonly WebBrowser browser=new WebBrowser{Dock=DockStyle.Fill,ScriptErrorsSuppressed=false};
+    readonly WebBrowser browser=MakeBrowser();
     readonly TextBox address=new TextBox{Width=390};
     readonly ComboBox profiles=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=250};
     readonly NumericUpDown wait=new NumericUpDown{Minimum=2,Maximum=120,Value=5,Width=48},repeat=new NumericUpDown{Minimum=0,Maximum=1440,Value=0,Width=55};
@@ -121,12 +120,15 @@ internal sealed class BridgeForm:Form {
     readonly string file=Path.Combine(Store.Dir,"kopru_sablonlari.json"),memoryFile=Path.Combine(Store.Dir,"kopru_hafiza.json"),reportFile=Path.Combine(Store.Dir,"kopru_son_tur.xlsx");
     List<BridgeProfile> data;CancellationTokenSource cancel;bool working,active;BridgeProfile current;BridgeSession session;Memory memory;
     string authorizedOrigin="";DateTime next;TourReport last;
-    public BridgeForm(Config config){
-        cfg=config;Text="TMS - Explorer Köprüsü";WindowState=FormWindowState.Maximized;MinimumSize=new Size(960,600);Font=new Font("Segoe UI",10);
+    static WebBrowser MakeBrowser(){
         // Only the hosting executable's document mode. Java/IE security is untouched.
         try{using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_BROWSER_EMULATION")){
             string exe=Path.GetFileName(Application.ExecutablePath);if(key.GetValue(exe)==null)key.SetValue(exe,11001,RegistryValueKind.DWord);
         }}catch{}
+        return new WebBrowser{Dock=DockStyle.Fill,ScriptErrorsSuppressed=false};
+    }
+    public BridgeForm(Config config){
+        cfg=config;Text="TMS - Explorer Köprüsü";WindowState=FormWindowState.Maximized;MinimumSize=new Size(960,600);Font=new Font("Segoe UI",10);
         data=Store.Load<List<BridgeProfile>>(file);if(data==null)throw new IOException("Köprü şablon dosyası okunamadı.");
         nav=Ui.Buttons(Ui.Label("TMS adresi"),address,Ui.Button("Bağlan",delegate{Connect();}),Ui.Button("Geri",delegate{if(browser.CanGoBack)browser.GoBack();}),Ui.Button("Yenile",delegate{browser.Refresh();}));
         address.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Connect();}};

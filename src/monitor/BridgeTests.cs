@@ -48,7 +48,7 @@ internal static class BridgeTests {
         try{
             var p=Sample();
             using(var a=Frame("KS-MH-01","NORMAL"))using(var b=Frame("KS-MH-02","ARIZA")){
-                var items=BridgeLogic.MenuItems(a,p);Check(items.Count==2,"bulk menu count "+String.Join(",",items.Select(x=>x.Label)));
+                var items=BridgeLogic.MenuItems(a,p);Check(items.Count==2,"bulk menu count "+String.Join(",",items.Select(item=>item.Label)));
                 Check(BridgeLogic.Unique(items,"KS-MH-02").Area.Y>=115,"target cell");
                 Check(BridgeLogic.Current(a,p)=="KS-MH-01"&&BridgeLogic.Current(b,p)=="KS-MH-02","source identity");
                 var pageA=BridgeLogic.CreatePage(a,p,p.Targets[0]);var pageB=BridgeLogic.CreatePage(b,p,p.Targets[1]);var x=Sweep.Evaluate(a,pageA);var y=Sweep.Evaluate(b,pageB);
